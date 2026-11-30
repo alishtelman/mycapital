@@ -122,6 +122,33 @@ export function savingsSensitivity(data:Data,goal:Goal,date:string,model:Scenari
   };
 }
 
+export function compareSavingsRisks(data:Data,goal:Goal,date:string,model:Scenario){
+  const premiums=data.rules.filter(rule=>rule.kind==='income'&&(rule.repeat==='quarterly'||/преми|13[-‑ ]/i.test(rule.name)));
+  const premiumIds=new Set(premiums.map(rule=>rule.id));
+  const validPolicy=model.otbasyShare===100?{allOtbasy:true}:{};
+  const reduce=(value:number)=>Math.round(value*0.8);
+  const tests=[
+    {name:'Премии на 20% ниже',data:{...data,rules:data.rules.map(rule=>premiumIds.has(rule.id)?{...rule,amount:reduce(rule.amount),
+      base:rule.base===undefined?undefined:reduce(rule.base)}:rule),events:data.events.map(event=>event.kind==='income'&&
+      (premiumIds.has(event.rule)||/преми|13[-‑ ]/i.test(event.name))?{...event,amount:reduce(event.amount)}:event)},model},
+    {name:'Расходы на жизнь на 10% выше',data,model:{...model,expenses:model.expenses*1.1}},
+    {name:'Продажи на месяц позже',data:{...data,settings:{...data.settings,plannedSales:data.settings.plannedSales?.map(sale=>({...sale,date:month(sale.date,1)}))}},model},
+    {name:'Ставки БЦК на 2 п. п. ниже',data:{...data,accounts:data.accounts.map(account=>account.kind==='bcc'?{
+      ...account,rate:Math.max(0,account.rate-2),nominal:account.nominal===undefined?undefined:Math.max(0,account.nominal-2),
+    }:account)},model},
+  ];
+  return tests.map(test=>({name:test.name,estimate:forecast(test.data,goal,date,test.model,validPolicy)}));
+}
+
+export function compareRiskProfiles(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
+  const score=loanScore(goal);
+  return [
+    {id:'yield',name:'Максимальная доходность',target:score},
+    {id:'balanced',name:'Сбалансированная',target:score+goal.buffer},
+    {id:'conservative',name:'Консервативная',target:Math.max(score+0.6,score+goal.buffer)},
+  ].map(profile=>({...profile,plan:profile.id==='balanced'?optimized:optimizeSavings(data,{...goal,buffer:profile.target-score},start,optimized.model)}));
+}
+
 export function compareSavingsStrategies(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
   const next=month(first(start),1);
   const withSales=(date:string,fraction:number):Data=>({...data,settings:{...data.settings,
@@ -169,4 +196,37 @@ export function savingsPlanCsv(rows:ReturnType<typeof monthlySavingsRows>){
   const header=['Месяц','Начальный капитал, ₸','Доход, ₸','Расход, ₸','Продажи, ₸','Проценты, ₸','Госпремия, ₸','Ликвидный остаток, ₸','Разрыв по взносу и подушке, ₸','ОП','Итоговый капитал, ₸',...accounts.map(([,name])=>name+' · пополнение, ₸')];
   return '\ufeff'+[header,...rows.map(row=>[row.period,...[row.opening,row.income,row.expenses,row.sale,row.interest,row.bonus,row.liquid,row.deficit].map(amount),row.op.toFixed(4),amount(row.capital),
     ...accounts.map(([id])=>amount(row.deposits.find(deposit=>deposit.id===id)?.amount??0))])].map(row=>row.map(cell).join(',')).join('\r\n');
+}
+
+export function recommendRenewalTopup(data:Data,goal:Goal,day:string,model:Scenario|undefined,
+  baseline:ReturnType<typeof forecast>,account:string,maturity:string,months:number,rate:number){
+  const date=baseline.reached;
+  if(!date||maturity<day||month(maturity,months)>date)return null;
+  const period=first(maturity);
+  const budget=sum(baseline.deposits.filter(row=>first(row.date)===period&&
+    data.accounts.some(item=>item.id===row.account&&item.kind==='otbasy')).map(row=>row.amount));
+  const comparison=baseline.rows.find(row=>row.date===date);
+  const step=1_000_000;
+  function preview(topup:number){
+    const estimate=forecast(data,goal,day,model,{allOtbasy:model?.otbasyShare===100,
+      termDecision:{account,transferShare:0,renewalRate:rate,months,topup}});
+    const placed=sum(estimate.deposits.filter(row=>row.account===account&&row.date===maturity&&row.reason==='Условное пополнение нового вклада')
+      .map(row=>row.amount));
+    const at=estimate.rows.find(row=>row.date===date);
+    const viable=placed===topup&&!!at&&!!estimate.reached&&estimate.reached<=date&&at.op>=loanScore(goal)+goal.buffer&&
+      estimate.rows.filter(row=>row.date<=date).every(row=>row.cashFloor>=0);
+    return {placed,estimate,at,viable};
+  }
+  let lower=0,upper=Math.floor(budget/step);
+  const zero=preview(0);
+  if(!zero.viable)return null;
+  let best=zero;
+  while(lower<upper){
+    const middle=Math.ceil((lower+upper)/2);
+    const result=preview(middle*step);
+    if(result.viable){lower=middle;if((result.at?.capital??0)>(best.at?.capital??0))best=result;}
+    else upper=middle-1;
+  }
+  return best.at&&comparison&&best.at.capital>comparison.capital?
+    {topup:best.placed,op:best.at.op,date:best.estimate.reached,gain:best.at.capital-comparison.capital}:null;
 }

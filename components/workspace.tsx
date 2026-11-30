@@ -20,6 +20,9 @@ import {KaspiSchedule} from './kaspi-schedule';
 import {paymentCalendarEvents,paymentGroups,preferredWorkspace} from '../lib/workspace-view';
 import {dataSchema} from '../lib/schema';
 import {Dashboard,MonthScreen,dayLabel,kinds,shortDate} from './dashboard';
+import {DepositPreview} from './deposit-preview';
+import {InstallmentPositions} from './installment-positions';
+import {selectInstallmentPositions,simulateInstallmentPayoff} from '../lib/installment-positions';
 import {Blank,FormModal,field as f,select as s,type Field,type Value} from './forms';
 import {accountNames,editor,eventNames,groupNames,titles,type Entity} from './editors';
 import {Button} from './ui/button';
@@ -218,7 +221,8 @@ export function Workspace(){
         const sameSnapshot=account?.scoreDate===v.scoreDate&&account?.score===v.score;
         v.scoreContract=sameSnapshot?(account.scoreContract||account.contract):Number(v.contract);
       }
-      const next={...data,[entity]:[...previous.filter(r=>r.id!==v.id),v]};
+      const saved=entity==='debts'?{...data.debts.find(row=>row.id===v.id),...v}:v;
+      const next={...data,[entity]:[...previous.filter(r=>r.id!==v.id),saved]};
       if(entity==='bonuses'&&next.bonuses.filter(b=>b.account===v.account&&b.year===v.year).length>1){N('Для счёта уже существует запись за этот год.');return;}
       void persist(next).then(ok=>{if(ok)M(null);});
     }});
@@ -672,14 +676,23 @@ export function Workspace(){
     setEditingDraft(false);setReceived(amount);setAllocationPeriod(period);
     const configured=next.scenarios.find(s=>s.id===scenario)??next.scenarios[0];
     const activeGoal=next.goals.find(g=>!g.completed);
-    if(!activeGoal||next.settings.monthlySavingPlan?.[period]){
-      setDraft(allocation(next,day,configured,period));return;
+    let settings=next.settings;
+    if(activeGoal&&!settings.monthlySavingPlan?.[period]){
+      const planned=optimizeSavings(next,activeGoal,day,configured).estimate.deposits.filter(row=>row.account&&first(row.date)===period);
+      const targets:Record<string,number>={};
+      for(const item of planned)targets[item.account]=(targets[item.account]??depositTransfers(next,item.account,period))+item.amount;
+      settings={...settings,monthlySavingPlan:{...settings.monthlySavingPlan,[period]:targets}};
     }
-    const planned=optimizeSavings(next,activeGoal,day,configured).estimate.deposits.filter(row=>row.account&&first(row.date)===period);
-    const targets:Record<string,number>={};
-    for(const item of planned)targets[item.account]=(targets[item.account]??depositTransfers(next,item.account,period))+item.amount;
-    const modeled={...next,settings:{...next.settings,monthlySavingPlan:{...next.settings.monthlySavingPlan,[period]:targets}}};
-    setDraft(allocation(modeled,day,configured,period));
+    const suggested=allocation({...next,settings},day,configured,period);
+    const extras:Item[]=next.accounts.filter(account=>account.kind==='otbasy'||account.kind==='bcc'||account.kind==='reserve')
+      .filter(account=>account.kind!=='bcc'||account.liquidity==='liquid'||account.maturity>day)
+      .filter(account=>!suggested.some(item=>item.target===account.id))
+      .map(account=>({id:account.kind+':'+account.id,group:account.kind,target:account.id,name:account.name,amount:0,
+        reason:account.kind==='bcc'?'Базовый план использует доступные деньги по остальным назначениям. Сумму можно изменить.':'В текущем распределении взнос не требуется.'}));
+    const kaspi=next.debts.find(row=>kaspiMode(row)==='aggregate'&&effectiveDebt(row,next).balance>0);
+    if(kaspi&&!suggested.some(item=>item.target===kaspi.id))extras.push({id:'debt:'+kaspi.id,group:'debt',target:kaspi.id,name:'Досрочное погашение Kaspi',
+      amount:0,reason:'При 0% обычный график сохраняет ликвидность. Досрочное погашение можно зарезервировать вручную.'});
+    setDraft([...suggested,...extras]);
   }
   function commitEntry(entry:Entry,event?:Event){
     if(!/\d{4}-\d{2}-\d{2}/.test(entry.date)||!entry.name){N('Заполните название и дату.');return;}
@@ -896,8 +909,28 @@ export function Workspace(){
   const draftForecast=useMemo(()=>{
     if(!draft||!goal||!draft.length)return null;
     const plan:Plan={id:'preview',date:day,status:'accepted',items:draft.filter(i=>i.group!=='free')};
-    return forecast({...data,plans:[...data.plans,plan]},goal,day,activeScenario);
-  },[draft,goal,data,day,activeScenario]);
+    let modeled={...data,plans:[...data.plans,plan]};
+    const debtDraft=draft.find(item=>item.group==='debt'&&item.amount>0);
+    const debt=debtDraft&&data.debts.find(row=>row.id===debtDraft.target&&kaspiMode(row)==='aggregate');
+    if(debt&&debtDraft){
+      const current=effectiveDebt(debt,data);
+      const selection=selectInstallmentPositions(data,debt,debtDraft.amount,debtDraft.amount>=current.balance?'full':'count');
+      try{
+        const simulated=selection.spent===debtDraft.amount?simulateInstallmentPayoff(modeled,debt,day,selection):null;
+        if(simulated)modeled=simulated;
+        else{
+          const source=data.accounts.find(account=>account.kind==='cash'&&goalPurpose(account)!=='cushion'&&balance(account,data.transactions)>=debtDraft.amount);
+          if(source)modeled={...modeled,transactions:[...modeled.transactions,{id:'preview-debt-budget',kind:'expense',date:day,
+            name:'Резерв для сценария ЧДП',amount:debtDraft.amount,from:source.id,to:'',category:'',event:'',reservation:'',sold:0}]};
+        }
+      }catch{return null;}
+    }
+    const targets=Object.fromEntries(draft.filter(item=>['otbasy','bcc','reserve'].includes(item.group)).map(item=>[
+      item.target,depositTransfers(data,item.target,allocationPeriod)+item.amount+reserved(data,item.target),
+    ]));
+    return forecast({...modeled,settings:{...modeled.settings,monthlySavingPlan:{...modeled.settings.monthlySavingPlan,[allocationPeriod]:targets}}},
+      goal,day,savingsOptimization?.model??activeScenario,{});
+  },[draft,goal,data,day,activeScenario,allocationPeriod,savingsOptimization?.model]);
   const currentEvents=useMemo(()=>calendar(data,pointer,month(pointer,1)).filter(e=>e.date<month(pointer,1)),[data,pointer]);
   const ruleDates=useMemo(()=>{
     const upcoming=new Map<string,string>();
@@ -1072,7 +1105,6 @@ export function Workspace(){
             const interest=openingOpInterest(a);
             const future=a.futureContract||a.contract;
             const mrp=data.settings.mrp[day.slice(0,4)]??0;
-            const cashYield=bccYield(a,amount,91);
             const savingsAccount=['otbasy','bcc','reserve'].includes(a.kind)||a.kind==='cash'&&goalPurpose(a)==='cushion';
             const projected=(currentForecast?.deposits??[]).filter(row=>row.account===a.id&&first(row.date)===first(day));
             const planned=sum(projected.map(row=>row.amount));
@@ -1088,7 +1120,8 @@ export function Workspace(){
               {projected.length>0&&<p>{[...new Set(projected.map(row=>row.reason))].join(' · ')}</p>}
               <p>{a.owner||'Владелец не указан'}</p>
               {a.kind==='market'&&<dl><dt>Сумма вложений</dt><dd>{a.basis?money(basis):'Укажите'}</dd><dt>Прибыль / убыток</dt><dd>{a.basis?money(amount-basis):'—'}</dd><dt>Оценка чистой продажи</dt><dd>{money(Math.round(amount*(1-a.fee/100)))}</dd></dl>}
-              {a.kind==='bcc'&&<dl><dt>ГЭСВ</dt><dd>{a.rate}%</dd><dt>Номинальная ставка</dt><dd>{a.nominal?a.nominal+'%':'Укажите'}</dd><dt>Срок и продление</dt><dd>{a.termMonths?a.termMonths+' мес.':'Срок не указан'} · {a.rollover?'авто':'вручную'}</dd><dt>Окончание</dt><dd>{shortDate(a.maturity)}</dd>{!a.maturity&&a.liquidity!=='liquid'&&<><dt>Доступность для плана</dt><dd>Укажите дату окончания или возможность снятия</dd></>}<dt>Доход за 3 / 6 / 12 мес.</dt><dd>{[cashYield,bccYield(a,amount,182),bccYield(a,amount,365)].map(money).join(' / ')}</dd><dt>Потеря при раннем закрытии, оценка</dt><dd>{a.opened?money(Math.max(0,bccYield(a,amount,days(a.opened,day))-depositYield(amount,a.earlyRate,days(a.opened,day)))):'Укажите дату открытия'}</dd></dl>}
+              {a.kind==='bcc'&&<dl><dt>ГЭСВ</dt><dd>{a.rate}%</dd><dt>Номинальная ставка</dt><dd>{a.nominal?a.nominal+'%':'Укажите'}</dd><dt>Срок и продление</dt><dd>{a.termMonths?a.termMonths+' мес.':'Срок не указан'} · {a.rollover?'авто':'вручную'}</dd><dt>Окончание</dt><dd>{shortDate(a.maturity)}</dd>{!a.maturity&&a.liquidity!=='liquid'&&<><dt>Доступность для плана</dt><dd>Укажите дату окончания или возможность снятия</dd></>}<dt>Потеря при раннем закрытии, оценка</dt><dd>{a.opened?money(Math.max(0,bccYield(a,amount,days(a.opened,day))-depositYield(amount,a.earlyRate,days(a.opened,day)))):'Укажите дату открытия'}</dd></dl>}
+              {a.kind==='bcc'&&a.liquidity==='term'&&<DepositPreview account={a} data={data} day={day} goal={goal} prediction={currentForecast} scenario={savingsOptimization?.model??activeScenario}/>}
               {a.kind==='otbasy'&&<dl><dt>Фактический / расчётный ОП</dt><dd>{a.score.toFixed(4)} / {score(interest,a.contract).toFixed(4)}</dd>{a.contractScore!==undefined&&a.contractScore>0&&<><dt>Целевой ОП по договору</dt><dd>{a.contractScore}</dd></>}<dt>После изменения договора</dt><dd>{score(interest,future).toFixed(2)}</dd><dt>Прогноз ОП к цели</dt><dd>{score(interest+otbasyYield(amount,a.rate,day,goal?.date??day),future).toFixed(2)}</dd><dt>Вознаграждение до цели</dt><dd>{goal?money(Math.max(0,Math.round(goal.score*future/1000-interest))):'—'}</dd>{goal&&future>0&&<><dt>Вознаграждение до ОП {goal.laterScore}</dt><dd>{money(Math.max(0,Math.round(goal.laterScore*future/1000-interest)))}</dd>
                 <dt>Дней до целевого ОП на текущем балансе</dt><dd>{amount&&a.rate?Math.ceil(Math.max(0,goal.score*future/1000-interest)*36000/(amount*a.rate)):'—'}</dd></>}
                 <dt>Остаток годового лимита</dt><dd>{mrp?money(Math.max(0,mrp*200-Math.max(0,a.eligible-a.awarded))):'Укажите МРП'}</dd><dt>Ожидаемая госпремия</dt><dd>{mrp?money(bonus(a.eligible,mrp,a.awarded)):'—'}</dd></dl>}
@@ -1131,6 +1164,8 @@ export function Workspace(){
               {!loan.balance&&<p>Долг закрыт.</p>}
               <div className="quick"><Button variant="outline" onClick={()=>original.installments?importInstallments(original):edit('debts',scalarFields(original))}>{original.installments?'Обновить график':'Настроить'}</Button>
                 {loan.balance>0&&loan.confirmed&&payments.length>0&&<Button variant="outline" onClick={()=>compareDebt(original)}>Сравнить досрочное погашение</Button>}</div>
+              {kaspiMode(original)==='aggregate'&&<InstallmentPositions data={data} debt={original} day={day} goal={goal} scenario={savingsOptimization?.model??activeScenario} busy={busy}
+                save={rows=>persist({...data,debts:setRow(data.debts,{...original,positions:rows,positionsDate:day})},'Детализация Kaspi сохранена')}/>}
               {payments.length>0&&<Disclosure summary={<>График · {payments.length} платежей</>}><div className="schedule">{payments.map(p=><div className="schedule-row" key={p.date}><span>{shortDate(p.date)} {p.date.slice(0,4)}</span><b>{money(p.amount)}</b><span>Проценты {money(p.interest)}</span><span>Остаток {money(p.remaining)}</span></div>)}</div></Disclosure>}
             </section>;
           })}
@@ -1280,20 +1315,35 @@ export function Workspace(){
       {draft.length===0&&<Blank>Свободных средств для распределения пока нет.</Blank>}
       {received>0&&!editingDraft&&<div>{Object.entries(groupNames).map(([group,label])=>{
         const amount=sum(draft.filter(i=>i.group===group).map(i=>i.amount));
-        return amount>0&&<div className="subline" key={group}><b>{label}</b><strong>{money(amount)}</strong></div>;
+        return <div className="subline" key={group}><b>{label}</b><strong>{money(amount)}</strong></div>;
       })}</div>}
       <Disclosure open={editingDraft||received<=0} summary={<>Позиции плана</>}>{draft.filter(i=>i.group!=='free'||!editingDraft).map(i=><div className="list-row" key={i.id}><span><b>{i.name}</b><small>{i.reason}</small></span>
         {editingDraft?<label className="amount-edit"><span>₸</span><input aria-label={i.name} type="number" min="0" step=".01" value={i.amount/100} onChange={e=>{
-          const n=Math.round(Number(e.target.value)*100);
-          const changed=draft.filter(j=>j.group!=='free').map(j=>j.id===i.id?{...j,amount:Math.max(0,n)}:j);
-          const rest=Math.max(0,cash(data)-reserved(data)-sum(changed.map(j=>j.amount)));
+          const total=Math.max(0,cash(data)-reserved(data));
+          const current=draft.filter(row=>row.group!=='free');
+          const adjustable=['otbasy','bcc','debt'];
+          const mayReduce=(row:Item)=>row.id!==i.id&&adjustable.includes(row.group);
+          const protectedTotal=sum(current.filter(row=>row.id!==i.id&&!mayReduce(row)).map(row=>row.amount));
+          const requested=Math.max(0,Math.round(Number(e.target.value)*100)||0);
+          const nextAmount=Math.min(requested,Math.max(0,total-protectedTotal));
+          let over=Math.max(0,sum(current.map(row=>row.amount))-i.amount+nextAmount-total);
+          const changed=current.map(row=>{
+            if(row.id===i.id)return {...row,amount:nextAmount};
+            if(!mayReduce(row)||!over)return row;
+            const reduction=Math.min(row.amount,over);
+            over-=reduction;
+            return {...row,amount:row.amount-reduction};
+          });
+          const rest=Math.max(0,total-sum(changed.map(row=>row.amount)));
           setDraft([...changed,{id:'free',group:'free',target:'',amount:rest,name:'Ликвидный остаток',reason:'Свободные средства'}]);
         }}/></label>:<strong>{money(i.amount)}</strong>}
       </div>)}
       </Disclosure>
-      {editingDraft&&<p>Ликвидный остаток · {money(draft.find(i=>i.group==='free')?.amount??0)}</p>}
-      {goal&&currentForecast&&draftForecast&&<Disclosure className="budget-tip" summary={<>Как изменится прогноз</>}><p>Дефицит к сроку {money(draftForecast.deadline?.deficit??0)} · ОП {draftForecast.deadline?.op.toFixed(2)??'—'}</p><p>Дата покупки в текущем плане: {currentForecast.reached?dayLabel(currentForecast.reached):'за горизонтом прогноза'}. С выбранным планом: {draftForecast.reached?dayLabel(draftForecast.reached):'за горизонтом прогноза'}.</p></Disclosure>}
-      <div className="actions wrap"><Button variant="ghost" onClick={()=>setDraft(null)}>Отложить</Button><Button variant="outline" onClick={()=>openPlan(data,received,allocationPeriod)}>Пересчитать</Button><Button variant="outline" disabled={!draft.length} onClick={()=>setEditingDraft(!editingDraft)}>{editingDraft?'Готово':'Изменить распределение'}</Button><Button disabled={busy||!draft.some(i=>i.group!=='free'&&i.amount>0)} onClick={accept}>Принять план</Button></div>
+      {editingDraft&&<p>Ликвидный остаток · {money(draft.find(i=>i.group==='free')?.amount??0)}. При увеличении суммы сначала используются свободные деньги, затем уменьшаются другие взносы или резерв ЧДП.</p>}
+      {goal&&currentForecast&&draftForecast&&<Disclosure className="budget-tip" summary={<>Как изменится прогноз</>}><p>Дефицит к сроку {money(draftForecast.deadline?.deficit??0)} · ОП {draftForecast.deadline?.op.toFixed(2)??'—'}</p><p>Расчётный доход по вкладам {money(draftForecast.deadline?.interest??0)} · подушка {money(draftForecast.deadline?.reserves??0)} · остаток долгов {money(draftForecast.deadline?.debt??0)}.</p>
+        {draft.some(item=>item.group==='debt'&&item.amount>0)&&<p>Для ЧДП используется оценка по имеющимся данным. Если по выбранной сумме точный новый график неизвестен, модель резервирует деньги и сохраняет текущие платежи.</p>}
+        <p>Дата покупки в текущем плане: {currentForecast.reached?dayLabel(currentForecast.reached):'за горизонтом прогноза'}. С выбранным планом: {draftForecast.reached?dayLabel(draftForecast.reached):'за горизонтом прогноза'}.</p></Disclosure>}
+      <div className="actions wrap"><Button variant="ghost" onClick={()=>setDraft(null)}>Отложить</Button><Button variant="outline" onClick={()=>openPlan(data,received,allocationPeriod)}>Вернуть рекомендуемое распределение</Button><Button variant="outline" disabled={!draft.length} onClick={()=>setEditingDraft(!editingDraft)}>{editingDraft?'Готово':'Изменить распределение'}</Button><Button disabled={busy||!draft.some(i=>i.group!=='free'&&i.amount>0)} onClick={accept}>Принять план</Button></div>
     </section></div>}
     {authMode&&<div className="overlay" onClick={()=>A(null)}><section className="dialog small-dialog" role="dialog" aria-modal="true" aria-label="Вход" onClick={e=>e.stopPropagation()}>
       <div className="dialog-header"><h2>{authMode==='signUp'?'Создать аккаунт':authMode==='magic'?'Войти по ссылке':authMode==='reset'?'Восстановить доступ':authMode==='recover'?'Задать новый пароль':'Войти в Tenge'}</h2><Button variant="ghost" onClick={()=>A(null)} aria-label="Закрыть">×</Button></div>

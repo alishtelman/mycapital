@@ -49,7 +49,7 @@ export function saveKaspiSchedule(data:Data,{id,name,mode,text,date}:{id:string;
   const total=sum(installments.map(row=>row.amount));
   if(!Number.isSafeInteger(total))throw new Error('Проверьте итоговую сумму графика.');
   const loan:Debt={id,name,kind:'installment',balance:total,payment:installments[0].amount,date:installments[0].date,
-    rate:0,apr:0,original:existing?.original??total,confirmed:true,installments,kaspiMode:mode,accountedPayments};
+    rate:0,apr:0,original:existing?.original??total,confirmed:true,installments,kaspiMode:mode,accountedPayments,positions:existing?.positions,positionsDate:existing?.positionsDate};
   const overrides=data.events.map(event=>event.status==='canceled'&&installments.some(row=>event.id===id+'@'+row.date)?
     {...event,status:'planned' as const}:event);
   return updateDebtCalendar({...data,events:overrides,debts:[...data.debts.filter(row=>row.id!==id),loan]},loan,date);
