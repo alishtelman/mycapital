@@ -26,10 +26,12 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
   const safe=safeEnvelopeSpending(d,date,spending);
   const holdings=goal?goalHoldings(d,goal):null;
   const target=goal?downPayment(goal)+goal.reserve:0;
+  const goalPercent=target>0?Math.max(0,Math.min(100,(holdings?.total??0)/target*100)):0;
   const upcoming=calendar(d,month(date,-1),addDays(date,30)).filter(e=>e.kind==='expense'&&remainingEvent(e,d.transactions)>0)
     .sort((a,b)=>dueDate(a).localeCompare(dueDate(b)));
   const nextPlan=nextMonthPlan(d,date,prediction);
   const deposits=savingsRows(d,prediction,nextPlan.period,nextPlan.savings).filter(row=>row.amount>0);
+  const depositTotal=sum(deposits.map(row=>row.amount));
   const advice=[
     spending.shortage>0?{name:'Проверьте покрытие обязательных платежей',action:()=>go('calendar')}:null,
     !d.settings.monthlySavingPlan?.[nextPlan.period]&&deposits.length?{name:'Проверьте план следующего месяца',action:()=>openMonth(nextPlan.period)}:null,
@@ -60,13 +62,31 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
     {(target>0||deposits.length>0)&&<div className="split home-insights">
       {target>0&&<section className="card">
         <SectionHeading title="Моя квартира" action={<Button variant="ghost" onClick={()=>go('goals')}>Открыть цель</Button>}/>
-        <Amount className="large" value={holdings?.total??0}/>
-        <p>из {money(target)}{prediction?.reached?' · прогноз '+dayLabel(prediction.reached):''}</p>
-        <Progress className="insight-track" label="Прогресс к покупке квартиры" value={(holdings?.total??0)/target*100}/>
+        <div className="home-goal-chart">
+          <div className="home-goal-ring" role="img" aria-label={`Собрано ${goalPercent.toFixed(1).replace('.',',')}% от цели`}>
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <circle className="home-goal-ring-track" cx="50" cy="50" r="43"/>
+              {goalPercent>0&&<circle className="home-goal-ring-fill" cx="50" cy="50" r="43" pathLength="100"
+                strokeDasharray={`${goalPercent} 100`} transform="rotate(-90 50 50)"/>}
+            </svg>
+            <span aria-hidden="true">{goalPercent.toLocaleString('ru-KZ',{maximumFractionDigits:1})}%</span>
+          </div>
+          <div>
+            <Amount className="large" value={holdings?.total??0}/>
+            <p>из {money(target)}</p>
+            {prediction?.reached&&<p>Прогноз покупки · {dayLabel(prediction.reached)}</p>}
+          </div>
+        </div>
       </section>}
       {deposits.length>0&&<section className="card">
         <SectionHeading title="План накоплений" description={dayLabel(nextPlan.period)}/>
-        {deposits.map(deposit=><FinancialRow key={deposit.id} name={deposit.name} value={<Amount value={deposit.amount}/>}/>)}
+        <p className="home-savings-total">Осталось пополнить <Amount value={depositTotal}/></p>
+        <ul className="home-savings-breakdown">
+          {deposits.map(deposit=><li key={deposit.id}>
+            <div><span>{deposit.name}</span><Amount value={deposit.amount}/></div>
+            <Progress className="insight-track" label={`Доля в оставшемся плане: ${deposit.name}`} value={deposit.amount/depositTotal*100}/>
+          </li>)}
+        </ul>
       </section>}
     </div>}
   </>;
