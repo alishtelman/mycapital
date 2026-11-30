@@ -20,6 +20,7 @@ import {KaspiSchedule} from './kaspi-schedule';
 import {paymentCalendarEvents,paymentGroups,preferredWorkspace} from '../lib/workspace-view';
 import {dataSchema} from '../lib/schema';
 import {Dashboard,MonthScreen,dayLabel,kinds,shortDate} from './dashboard';
+import {compareMonthlyRiskProfiles} from '../lib/savings-plan';
 import {DepositPreview} from './deposit-preview';
 import {InstallmentPositions} from './installment-positions';
 import {selectInstallmentPositions,simulateInstallmentPayoff} from '../lib/installment-positions';
@@ -656,13 +657,30 @@ export function Workspace(){
   function editNextMonthPlan(period:string){
     const plan=nextMonthPlan(data,day,currentForecast,period);
     const existing=data.settings.monthlySavingPlan?.[plan.period];
-    M({title:'Пополнения на '+dayLabel(plan.period),fields:plan.savings.map(row=>f(row.id,row.name+' · план, ₸','money')),
-      initial:Object.fromEntries(plan.savings.map(row=>[row.id,existing?.[row.id]??row.suggested])),
-      actions:<p>Это твои цели на месяц. Фактический перевод добавляется отдельно после пополнения.</p>,
-      submit:v=>{
-        const monthlySavingPlan={...data.settings.monthlySavingPlan,[plan.period]:Object.fromEntries(plan.savings.map(row=>[row.id,Number(v[row.id])]))};
-        void persist({...data,settings:{...data.settings,monthlySavingPlan}},'План пополнений сохранён').then(ok=>{if(ok)M(null);});
-      }});
+    const profiles=goal&&period>=first(day)?compareMonthlyRiskProfiles(data,goal,day,period,activeScenario):[];
+    function show(selected?:typeof profiles[number]){
+      M({title:'Пополнения на '+dayLabel(plan.period),fields:plan.savings.map(row=>f(row.id,row.name+' · план, ₸','money')),
+        initial:{...Object.fromEntries(plan.savings.map(row=>[row.id,selected?.targets[row.id]??existing?.[row.id]??row.suggested])),
+          template:selected?.id??''},
+        submitLabel:'Сохранить план',
+        actions:<div>
+          {profiles.length>0&&<>
+            <h3>Сравнить стратегии</h3>
+            <p>Выберите вариант, чтобы подставить суммы в форму. Остальные месяцы рассчитываются с учётом сохранённых планов.</p>
+            <div className="quick">{profiles.map(profile=><Button key={profile.id} type="button"
+              variant={selected?.id===profile.id?undefined:'outline'} aria-pressed={selected?.id===profile.id}
+              onClick={()=>show(profile)}>{profile.name} · ОП {profile.target.toLocaleString('ru-KZ')}</Button>)}</div>
+            {selected&&<p>ОП к желаемой дате {selected.estimate.deadline?.op.toLocaleString('ru-KZ',{maximumFractionDigits:2})??'—'} ·
+              покупка {selected.estimate.reached?dayLabel(selected.estimate.reached):'за горизонтом прогноза'} по условиям выбранной стратегии.</p>}
+          </>}
+          <p>Сохранение задаёт цели пополнения на месяц. Переводы отмечаются отдельно.</p>
+        </div>,
+        submit:v=>{
+          const monthlySavingPlan={...data.settings.monthlySavingPlan,[plan.period]:Object.fromEntries(plan.savings.map(row=>[row.id,Number(v[row.id])]))};
+          void persist({...data,settings:{...data.settings,monthlySavingPlan}},'План пополнений сохранён').then(ok=>{if(ok)M(null);});
+        }});
+    }
+    show();
   }
   function valuation(account:Account){
     const current=balance(account,data.transactions);

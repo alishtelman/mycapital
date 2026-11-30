@@ -1,4 +1,4 @@
-import {addDays,balance,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy} from './finance.ts';
+import {addDays,balance,days,depositYield,debtComparison,depositTransfers,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,reserved,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy,type Plan} from './finance.ts';
 
 export type SavingsOptimization=ReturnType<typeof optimizeSavings>;
 
@@ -147,6 +147,30 @@ export function compareRiskProfiles(data:Data,goal:Goal,start:string,optimized:S
     {id:'balanced',name:'Сбалансированная',target:score+goal.buffer},
     {id:'conservative',name:'Консервативная',target:Math.max(score+0.6,score+goal.buffer)},
   ].map(profile=>({...profile,plan:profile.id==='balanced'?optimized:optimizeSavings(data,{...goal,buffer:profile.target-score},start,optimized.model)}));
+}
+
+export function compareMonthlyRiskProfiles(data:Data,goal:Goal,date:string,period:string,model?:Scenario){
+  const primary=data.accounts.filter(account=>account.kind==='otbasy'&&goalShare(account)>0)
+    .sort((a,b)=>b.contract-a.contract)[0];
+  const monthlySavingPlan={...data.settings.monthlySavingPlan};
+  const existing=monthlySavingPlan[period];
+  delete monthlySavingPlan[period];
+  // Leave the household's saved contribution to other Otbasy accounts in place during the preview.
+  const fixed:Plan={id:'monthly-profile-preview',date:period>date?period:date,status:'accepted',items:
+    data.accounts.filter(account=>account.kind==='otbasy'&&account.id!==primary?.id).flatMap(account=>{
+      const remaining=Math.max(0,(existing?.[account.id]??0)-depositTransfers(data,account.id,period)-reserved(data,account.id));
+      return remaining?[{id:'monthly-profile:'+account.id,group:'otbasy',target:account.id,name:account.name,amount:remaining,reason:'Сохранённый семейный взнос'}]:[];
+    })};
+  const preview={...data,settings:{...data.settings,monthlySavingPlan},plans:[...data.plans,fixed]};
+  const balanced=optimizeSavings(preview,goal,date,model);
+  return compareRiskProfiles(preview,goal,date,balanced).map(profile=>{
+    const targets=Object.fromEntries(data.accounts.filter(account=>account.kind==='otbasy'||account.kind==='bcc').map(account=>[
+      account.id,depositTransfers(data,account.id,period)+sum(profile.plan.estimate.deposits.filter(row=>row.account===account.id&&first(row.date)===period).map(row=>row.amount)),
+    ]));
+    const estimate=forecast({...data,settings:{...data.settings,monthlySavingPlan:{...monthlySavingPlan,[period]:targets}}},
+      {...goal,buffer:profile.target-loanScore(goal)},date,profile.plan.model,profile.plan.share===100?{allOtbasy:true}:{});
+    return {...profile,targets,estimate};
+  });
 }
 
 export function compareSavingsStrategies(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){

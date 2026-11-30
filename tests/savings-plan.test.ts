@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {downPayment,empty,forecast,loanScore,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
-import {compareSavingsStrategies,monthlySavingsRows,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
+import {compareMonthlyRiskProfiles,compareSavingsStrategies,monthlySavingsRows,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
 
 const tenge=(value:number)=>value*100;
 const today='2026-12-01';
@@ -213,4 +213,18 @@ test('пополняемый срочный вклад принимает ден
   assert.deepEqual(estimate.deposits.filter(row=>row.account==='bcc').map(row=>[row.date,row.amount]),
     [['2026-12-29',tenge(100_000)]]);
   assert.ok(estimate.rows[0].availableBcc>tenge(200_000));
+});
+
+test('стратегии месяца рассчитывают варианты, сохраняя семейный взнос и планы других месяцев',()=>{
+  const data=fixture();
+  data.settings.monthlySavingPlan={
+    '2026-12-01':{ot:tenge(100_000),wife:tenge(200_000),bcc:0},
+    '2027-01-01':{ot:tenge(20_000),bcc:0},
+  };
+  const snapshot=structuredClone(data);
+  const profiles=compareMonthlyRiskProfiles(data,goal,today,today,scenario);
+  assert.deepEqual(profiles.map(row=>row.id),['yield','balanced','conservative']);
+  assert.ok(profiles.every(row=>row.targets.wife===tenge(200_000)));
+  assert.ok(profiles.every(row=>row.estimate.deposits.filter(item=>item.account==='ot'&&item.date.startsWith('2027-01')).reduce((sum,item)=>sum+item.amount,0)===tenge(20_000)));
+  assert.deepEqual(data,snapshot);
 });

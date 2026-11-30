@@ -168,7 +168,7 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
       {deadlineOp!==undefined&&goal&&<p className="month-saving-note">ОП к желаемой дате: {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})} из {(loanScore(goal)+goal.buffer).toLocaleString('ru-KZ')} по плану с запасом.</p>}
       {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={[reasons(row.id,row.amount),row.transferred?'Уже переведено '+money(row.transferred):''].filter(Boolean).join(' · ')||undefined} value={<Amount value={row.amount}/>}/>)}
       <FinancialRow name="Досрочное погашение рассрочек" detail="Базовый план сохраняет банковский график. Выборочное закрытие можно рассчитать в разделе «Кредиты»." value={<Amount value={0}/>}/>
-      {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{saved?'Изменить план':'Задать свой план'}</Button>}
+      {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{goal&&period>=first(date)?'Сравнить стратегии и изменить план':saved?'Изменить план':'Задать свой план'}</Button>}
     </Disclosure>}
   </section>;
 }
