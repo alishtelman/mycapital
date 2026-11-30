@@ -75,7 +75,7 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
       <Button onClick={expense}><ArrowUpRight size={18}/>Расход</Button>
       <Button variant="outline" onClick={()=>income()}><ArrowDownLeft size={18}/>Доход</Button>
       <Button variant="outline" onClick={transfer}><ArrowLeftRight size={18}/>Перевод</Button>
-      <Button variant="outline" onClick={purchase}><ShoppingBag size={18}/>Покупка</Button>
+      <Button variant="outline" className="home-afford" onClick={purchase}><ShoppingBag size={18}/>Могу ли я себе позволить?</Button>
       <Button variant="ghost" onClick={updateBalance}>Сверить остаток</Button>
     </div>
     {(target>0||deposits.length>0)&&<div className="split home-insights">

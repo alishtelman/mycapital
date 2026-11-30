@@ -513,8 +513,8 @@ export function Workspace(){
   }
   function assessPurchase(id?:string){
     const existing=data.purchases.find(p=>p.id===id);
-    M({title:'Хочу купить',initial:{amount:existing?.amount??0,date:existing?.date??day,name:existing?.name??'Незапланированная покупка'},
-      fields:[f('name','Покупка'),f('amount','Стоимость, ₸','money'),f('date','Плановая дата','date')],submit:v=>{
+    M({title:'Могу ли я себе позволить?',submitLabel:'Проверить покупку',primaryFields:1,initial:{amount:existing?.amount??0,date:existing?.date??day,name:existing?.name??'Незапланированная покупка'},
+      fields:[f('amount','Стоимость, ₸','money'),f('name','Покупка'),f('date','Плановая дата','date')],submit:v=>{
         if(Number(v.amount)<=0||String(v.date)<day){N('Укажите стоимость и сегодняшнюю или будущую дату.');return;}
         const name=String(v.name);
         const match=data.purchases.find(p=>p.status==='planned'&&first(p.date)===first(String(v.date))&&p.name.trim().toLocaleLowerCase('ru')===name.trim().toLocaleLowerCase('ru'));

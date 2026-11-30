@@ -1,4 +1,4 @@
-import {addDays,availableEnvelope,allocation,balance,billNeeds,budgetCuts,calendar,cash,categoryBudget,categorySpent,dailyBudget,days,debtComparison,downPayment,dueDate,effectiveDebt,entryMonth,first,forecast,goalValue,guaranteed,livingReserve,month,payDate,purchaseComfortFloor,releaseLiving,remainingEvent,reserved,sum,uses,usedReserve,type Data,type Entry,type Event} from './finance.ts';
+import {addDays,availableEnvelope,allocation,balance,billNeeds,budgetCuts,calendar,cash,categoryBudget,categorySpent,dailyBudget,days,debtComparison,downPayment,dueDate,effectiveDebt,entryMonth,first,forecast,goalValue,guaranteed,livingNeed,livingReserve,month,payDate,purchaseComfortFloor,releaseLiving,remainingEvent,reserved,sum,uses,usedReserve,type Data,type Entry,type Event} from './finance.ts';
 
 export function cashflow(d:Data,start:string,horizon=90){
   const end=addDays(start,horizon-1);
@@ -155,9 +155,23 @@ export function purchaseOptions(d:Data,date:string,price:number,purchaseDate=dat
   const exempt=existing?'purchase@'+existing:'';
   const current=existing?d.purchases.find(p=>p.id===existing):undefined;
   const id=existing??'assessment';
+  const buyingToday=purchaseDate===date;
+  const closed=buyingToday&&d.settings.closings?.[first(date)]?closedPeriodAvailability(d,date):null;
+  const needs=billNeeds(d,date);
+  const plannedAmount=existing?(closed?.obligations.find(row=>row.event.id===exempt)?.missing??
+    (closed?0:needs.purchases.find(row=>row.event.id===exempt)?.amount??0)):0;
+  const heldForPurchase=existing?Math.min(price,reserved(d,exempt)):0;
+  function funding(data:Data){
+    if(closed)return Math.max(0,Math.min(cash(d),cash(d)-reserved(d)-closed.required+plannedAmount+heldForPurchase));
+    const bill=dailyBudget(data,date);
+    const life=sum(data.categories.map(category=>Math.max(0,
+      livingNeed(data,category,date,bill.end,false)-livingReserve(data,category.id,date))));
+    return Math.max(0,Math.min(cash(d),cash(d)-reserved(d)-bill.obligations-bill.planned-life+plannedAmount+heldForPurchase));
+  }
+  const cutTarget=buyingToday&&funding(d)>=price?0:price;
+  const changes=closed?[]:budgetCuts(d,purchaseDate,cutTarget,'',true).changes;
   return [0,.5,1].map((factor,index)=>{
     const key=first(purchaseDate);
-    const {changes}=budgetCuts(d,purchaseDate,price,'',true);
     const budgets={...d.settings.monthly?.[key]};
     for(const change of changes)budgets[change.category.id]=categoryBudget(d,change.category,purchaseDate)-Math.floor(change.amount*factor);
     const adjusted={...d,settings:{...d.settings,monthly:{...d.settings.monthly,[key]:budgets}}};
@@ -167,12 +181,10 @@ export function purchaseOptions(d:Data,date:string,price:number,purchaseDate=dat
       rank:current?.rank??1,required:current?.required??false,movable:true,staged:false,category:'',status:'planned',comment:''
     }]};
     const cuts=changes.filter(x=>factor&&Math.floor(x.amount*factor)>0).map(x=>({...x,amount:Math.floor(x.amount*factor)}));
-    const plannedAmount=existing?billNeeds(adjusted,date).purchases.find(x=>x.event.id===exempt)?.amount??0:0;
-    const funding=bill.save+plannedAmount+reserved(d,exempt||'assessment');
-    const buyingToday=purchaseDate===date;
+    const available=funding(adjusted);
     let redistributed=withPurchase;
     const walletMoves=[];
-    let gap=buyingToday&&bill.free>=bill.obligations+bill.planned?Math.ceil(Math.max(0,price-funding)*factor):0;
+    let gap=buyingToday&&(closed?closed.shortage===0:bill.free>=bill.obligations+bill.planned-plannedAmount)?Math.ceil(Math.max(0,price-available)*factor):0;
     for(const category of [...d.categories].filter(c=>c.flexible).sort((a,b)=>b.rank-a.rank)){
       const comfort=Math.max(0,purchaseComfortFloor(category,categoryBudget(d,category,date))-categorySpent(d,category.id,date));
       const available=livingReserve(d,category.id,date);
@@ -187,7 +199,7 @@ export function purchaseOptions(d:Data,date:string,price:number,purchaseDate=dat
     const projected=goal?forecast(redistributed,goal,date).reached:'';
     const proposal=buyingToday?allocation(redistributed,date).filter(i=>['otbasy','bcc','reserve','debt'].includes(i.group)):[];
     return {label:['Комфортный','Сбалансированный','Приоритет накоплений'][index],cuts,walletMoves,budgets,data:redistributed,base,projected,
-      delay:base&&projected?days(base,projected):null,shortfall:buyingToday?Math.max(0,price-funding-sum(walletMoves.map(move=>move.amount))):null,proposal};
+      delay:base&&projected?days(base,projected):null,shortfall:buyingToday?Math.max(0,price-available-sum(walletMoves.map(move=>move.amount))):null,proposal};
 
   });
 }

@@ -320,6 +320,7 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 @media(max-width:620px){
   .account-list{grid-template-columns:1fr}
   .home-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .home-quick>.home-afford{grid-column:1/-1}
   .home-quick>.button.ghost{grid-column:1/-1;justify-self:start}
   .month-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
   .month-totals dd{font-size:14px}

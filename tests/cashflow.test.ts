@@ -261,3 +261,15 @@ test('платёж нового месяца не попадает в закры
   assert.equal(rows.find(row=>row.date==='2026-11-30')?.available,500_000);
   assert.equal(rows.find(row=>row.date==='2026-12-01')?.expenses,100_000);
 });
+
+test('проверка покупки различает свободные деньги, сокращение плана и нехватку денег',()=>{
+  const data=setup(2_000_000);
+  data.categories=[{id:'clothes',name:'Одежда',budget:3_100_000,minimum:620_000,maximum:3_100_000,rank:1,flexible:true}];
+  assert.equal(purchaseOptions(data,start,500_000)[0].shortfall,0);
+  const options=purchaseOptions(data,start,1_200_000);
+  assert.ok(options[0].shortfall!>0);
+  assert.equal(options[2].shortfall,0);
+  assert.equal(options[2].cuts[0].category.id,'clothes');
+  assert.ok(options[2].budgets.clothes>=620_000);
+  assert.ok(purchaseOptions(data,start,2_100_000).every(option=>option.shortfall!>0));
+});
