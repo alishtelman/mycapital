@@ -59,10 +59,11 @@ export function AnalyticsOverview({data,day,goal,projection,scenario}:{data:Data
           {gap<0&&<> Платежи выше ожидаемых доходов на <Amount value={-gap}/>.</>}</li>}
         {lateIncome>0&&<li>После плановых дат пока не подтверждено <Amount value={lateIncome}/> поступлений.</li>}
         {overspent&&<li>Самое большое превышение плана — {overspent.name.toLocaleLowerCase('ru')} на <Amount value={overspent.amount}/>.</li>}
-        <li>Капитал <Amount value={capital}/>{previousCapital!==undefined&&<> · с конца прошлого месяца <Amount value={capital-previousCapital} sign={capital>previousCapital?'+':''}/></>}.</li>
-        {data.debts.length>0&&<li>Платежи по кредитам · осталось в этом месяце <Amount value={currentLoad}/>, в следующем по графику <Amount value={nextLoad}/>.</li>}
-        {goal&&<li>На квартиру выделено <Amount value={progress}/> из <Amount value={target??0}/>.
-          {deadline&&deadline.deficit>0&&<> К желаемой дате не хватает <Amount value={deadline.deficit}/>.</>}{opGap>0?' До ОП с запасом не хватает '+opGap.toFixed(2)+'.':''}</li>}
+        <li><strong>Капитал</strong> <Amount value={capital}/>{previousCapital!==undefined&&<> · с конца прошлого месяца <Amount value={capital-previousCapital} sign={capital>previousCapital?'+':''}/></>}.</li>
+        {data.debts.length>0&&<li><strong>Платежи по кредитам</strong> · осталось в этом месяце <Amount value={currentLoad}/>, в следующем по графику <Amount value={nextLoad}/>.</li>}
+        {goal&&<li><strong>Моя квартира</strong> · выделено <Amount value={progress}/> из <Amount value={target??0}/>.
+          {deadline&&deadline.deficit>0&&<> К желаемой дате не хватает <Amount value={deadline.deficit}/>.</>}{opGap>0?' До ОП с запасом не хватает '+opGap.toLocaleString('ru-KZ',{maximumFractionDigits:2})+'.':''}
+          {targetDate&&<> Прогноз покупки — {dayLabel(targetDate)}.</>}</li>}
 
       </ul>
       {report.partial&&<p>Учёт за месяц неполный. Итоги включают подтверждённые записи.</p>}

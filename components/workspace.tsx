@@ -2,12 +2,12 @@
 import {closingPayments,prepareMonthClosing,reopenAccountingMonth} from '../lib/month-closing';
 import {expectedIncome,incomePeriod,incomeType,incomeTypes,type IncomeType} from '../lib/income';
 import {assignableLiving,changeEnvelope,envelopeAmounts,envelopeSummary,livingAccount,transferEnvelopeSavings} from '../lib/envelopes';
-import {AccountCard,Amount,Disclosure,FinancialRow,PaymentRow,Progress,SectionHeading} from './ui/finance';
+import {AccountCard,Amount,Disclosure,FinancialRow,PaymentRow,Progress,SectionHeading,forecastMoney} from './ui/finance';
 import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bell,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Coins,History,House,LayoutGrid,LogOut,Menu,Moon,Plus,Settings,ShieldCheck,ShoppingBag,Sparkles,Sun,Target,Wallet} from 'lucide-react';
 import demo from '../lib/demo.json';
-import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
+import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
 import {closedPeriodAvailability,closePaidExpense,detachExpense,monthlyReport,paymentState,reminders,trimPaymentReserves,withPaymentReserves} from '../lib/cashflow';
 import {MonthReport,Notifications,PurchaseCheck} from './cashflow';
 import {datedHistory} from '../lib/analytics-view';
@@ -22,6 +22,8 @@ import {dataSchema} from '../lib/schema';
 import {Dashboard,MonthScreen,dayLabel,kinds,shortDate} from './dashboard';
 import {applySavingsStrategy,automaticSavings} from '../lib/savings-plan';
 import {SavingsStrategyCards} from './savings-strategy-cards';
+import ForecastChart from './forecast-chart';
+import {termDepositPreview} from '../lib/deposit-preview';
 import {DepositPreview} from './deposit-preview';
 import {InstallmentPositions} from './installment-positions';
 import {selectInstallmentPositions,simulateInstallmentPayoff} from '../lib/installment-positions';
@@ -1119,9 +1121,21 @@ export function Workspace(){
             const planned=sum(projected.map(row=>row.amount));
             const funded=depositTransfers(data,a.id,first(day));
             const accountPlan=data.settings.monthlySavingPlan?.[first(day)]?.[a.id];
+            const term=a.kind==='bcc'?termDepositPreview(a,data.transactions,day):null;
             const topup=accountPlan===undefined?planned:Math.max(0,accountPlan-funded);
             return <AccountCard key={a.id} icon={<Icon size={18}/>} name={a.name} value={amount}
               caption={accountNames[a.kind]}
+              metrics={a.kind==='bcc'?<>
+                <dt>Ставка / ГЭСВ</dt><dd>{a.nominal?a.nominal+'% · ':''}{a.rate}%</dd>
+                {a.maturity&&<><dt>Окончание</dt><dd>{shortDate(a.maturity)}</dd></>}
+                {term&&<><dt>Доход за срок</dt><dd>{forecastMoney(term.full)}</dd><dt>К окончанию</dt><dd>{forecastMoney(term.payout)}</dd></>}
+                <dt>Следующий шаг</dt><dd>{topup>0?`Пополнить на ${forecastMoney(topup)}`:a.maturity?'Сверить условия к окончанию':'Пополнение не запланировано'}</dd>
+              </>:a.kind==='otbasy'?<>
+                <dt>Текущий / целевой ОП</dt><dd>{a.score.toLocaleString('ru-KZ',{maximumFractionDigits:4})} / {forecastGoal?loanScore(forecastGoal)+forecastGoal.buffer:'—'}</dd>
+                <dt>Договорная сумма</dt><dd>{a.contract?money(a.contract):'—'}</dd>
+                {mrp>0&&<><dt>Остаток лимита госпремии</dt><dd>{forecastMoney(Math.max(0,mrp*200-Math.max(0,a.eligible-a.awarded)))}</dd></>}
+                {currentForecast?.deadline&&<><dt>ОП к сроку · общий прогноз</dt><dd>{currentForecast.deadline.op.toFixed(2)}</dd></>}
+              </>:undefined}
               actions={savingsAccount?<div className="savings-account-actions"><p>Месяц · план <Amount value={accountPlan??planned+funded}/> · факт <Amount value={funded}/></p>
                 <Button variant="outline" onClick={()=>operation('transfer',undefined,undefined,undefined,{
                   name:'Пополнение · '+a.name,to:a.id,from:data.accounts.find(account=>account.kind==='cash'&&account.id!==a.id)?.id,amount:topup,
@@ -1155,15 +1169,16 @@ export function Workspace(){
         {section==='debts'&&<>
           {heading('Кредиты и рассрочки','Остатки, графики и оценка досрочного погашения.',add('debts','Добавить долг'))}
           <div className="quick"><Button variant="outline" onClick={()=>importInstallments()}>Добавить график Kaspi</Button></div>
-          <section className="card"><SectionHeading title="Нагрузка по ближайшим месяцам"/>
-            {[0,1,2].map(offset=>{
+          {data.debts.some(loan=>effectiveDebt(loan,data).balance>0)&&<section className="card">
+            <SectionHeading title="Как меняются платежи по долгам" description="Оставшиеся платежи по календарю"/>
+            <ForecastChart rows={Array.from({length:12},(_,offset)=>{
               const period=month(first(day),offset);
               const end=month(period,1);
-              const obligation=sum(calendar(data,period,end).filter(event=>event.date<end&&data.debts.some(loan=>loan.id===event.rule))
+              const projected=sum(calendar(data,period,end).filter(event=>event.date<end&&data.debts.some(loan=>loan.id===event.rule))
                 .map(event=>remainingEvent(event,data.transactions)));
-              return <FinancialRow key={period} name={dayLabel(period)} value={<Amount value={obligation}/>}/>;
-            })}
-          </section>
+              return {date:period,projected};
+            })} projected="Платежи по графику" caption="Каждая точка показывает сумму к оплате за месяц по ипотеке и рассрочкам."/>
+          </section>}
           {!data.debts.length&&<Blank>У вас нет добавленных обязательств.</Blank>}
           {data.debts.map(original=>{
             const loan=effectiveDebt(original,data), payments=schedule(loan);
@@ -1171,6 +1186,9 @@ export function Workspace(){
               <p>{loan.installments?'Следующий платёж ':'Платёж в месяц '}{money(loan.payment)}{payments.length>0?' · до '+shortDate(payments.at(-1)!.date)+' '+payments.at(-1)!.date.slice(0,4):''}</p>
               {payments.length>0&&<p>Ставка {loan.rate}% · ГЭСВ {loan.apr}%{kaspiMode(original)?' · '+(kaspiMode(original)==='aggregate'?'общий график Kaspi':'отдельная рассрочка'):''}</p>}
               {!loan.balance&&<p>Долг закрыт.</p>}
+              {kaspiMode(original)==='aggregate'&&loan.balance>0&&<p className="debt-guidance">
+                {original.positions?.length?<><strong>Активных договоров по последней сверке: {original.positions.filter(position=>position.balance>0).length}.</strong>{' '}</>:null}
+                {loan.rate===0?'При 0% досрочное погашение снижает нагрузку, экономия на процентах — 0 ₸.':'Сравните экономию на процентах с потерей ликвидности.'} Выборочное погашение можно оценить по отдельным договорам.</p>}
               <div className="quick"><Button variant="outline" onClick={()=>original.installments?importInstallments(original):edit('debts',scalarFields(original))}>{original.installments?'Обновить график':'Настроить'}</Button>
                 {loan.balance>0&&loan.confirmed&&payments.length>0&&<Button variant="outline" onClick={()=>compareDebt(original)}>Сравнить досрочное погашение</Button>}</div>
               {kaspiMode(original)==='aggregate'&&<InstallmentPositions data={data} debt={original} day={day} goal={goal} scenario={savingsOptimization?.model??activeScenario} busy={busy}

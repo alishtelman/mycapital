@@ -1,5 +1,5 @@
 'use client';
-import {Amount,Disclosure,FinancialRow,PaymentRow,SectionHeading} from './ui/finance';
+import {Amount,Disclosure,FinancialRow,PaymentRow,Progress,SectionHeading,Status,forecastMoney} from './ui/finance';
 import {Activity,ArrowDownLeft,ArrowLeftRight,ArrowUpRight,ChevronLeft,ChevronRight,Landmark,ShieldCheck,ShoppingBag,Wallet} from 'lucide-react';
 import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event,type Goal} from '../lib/finance';
 import {safeEnvelopeSpending} from '../lib/envelopes';
@@ -112,6 +112,13 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
   const living=livingReserve(data,undefined,period);
   const deposits=savingsRows(data,prediction,period,plan.savings);
   const toSave=sum(deposits.map(row=>row.amount));
+  const funded=sum(deposits.map(row=>row.transferred));
+  const paidObligations=sum([...plan.obligations,...plan.paid].map(row=>row.paid));
+  const breakdown=[
+    {label:'Обязательные платежи',planned:plan.paymentTotal+paidObligations,done:paidObligations},
+    {label:'На жизнь',planned:plan.life,done:living},
+    {label:'Накопления',planned:toSave+funded,done:funded},
+  ];
   const labelDate=new Date(period+'T12:00:00+05:00');
   const label=new Intl.DateTimeFormat('ru-KZ',{month:'long',timeZone:'Asia/Almaty'}).format(labelDate);
   const year=period.slice(0,4);
@@ -151,9 +158,9 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
     </header>
     <dl className="month-totals">
       {([
-        ['Получено',received],['Ожидается',plan.income],['Нужно оплатить',plan.paymentTotal],
-        ['Выделено на жизнь',living],['Направить на накопления',toSave],
-      ] as const).map(([name,amount])=><div key={name}><dt>{name}</dt><dd><Amount value={amount}/></dd></div>)}
+        ['Получено',received],['Ожидается',plan.income,true],['Нужно оплатить',plan.paymentTotal],
+        ['План на жизнь',plan.life,true],['Осталось накопить',toSave,true],
+      ] as const).map(([name,amount,forecast])=><div key={name}><dt>{name}</dt><dd><Amount value={amount} forecast={forecast}/></dd></div>)}
     </dl>
     {plan.incomeEvents.length>0&&<Disclosure summary="Поступления по датам">
       {plan.incomeEvents.map(e=><FinancialRow key={e.id} name={e.name} detail={shortDate(e.date)} value={<Amount value={remainingEvent(e,data.transactions)}/>}/>)}
@@ -163,11 +170,18 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
         status={row.held?'Зарезервировано '+money(row.held):undefined} value={<Amount value={row.amount}/>} onClick={()=>openPayment(row)}/>)}
       <Button variant="ghost" onClick={openPayments}>Календарь платежей</Button>
     </Disclosure>}
-    <div className="month-life"><p>План на жизнь {money(plan.life)}</p><Button variant="ghost" onClick={openBudget}>Кошельки</Button></div>
+    <section className="month-distribution">
+      <SectionHeading title="Распределение месяца" action={<Button variant="ghost" onClick={openBudget}>Кошельки</Button>}/>
+      {breakdown.map(({label,planned,done})=><div className="month-distribution-row" key={label}>
+        <div><strong>{label}</strong><Status tone={planned>0&&done>=planned?'success':'neutral'}>{planned===0?'Без плана':done>=planned?'Выполнено':done>0?'В процессе':'Запланировано'}</Status></div>
+        <Progress label={label} value={planned>0?done/planned*100:0}/>
+        <small><Amount value={done}/> {label==='На жизнь'?'выделено':label==='Накопления'?'переведено':'оплачено'} · план {forecastMoney(planned)}</small>
+      </div>)}
+    </section>
     {strategies}
     {deposits.length>0&&<Disclosure summary="В какие счета пополнить">
       {deadlineOp!==undefined&&goal&&<p className="month-saving-note">ОП к желаемой дате: {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})} из {(loanScore(goal)+goal.buffer).toLocaleString('ru-KZ')} по плану с запасом.</p>}
-      {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={[reasons(row.id,row.amount),row.transferred?'Уже переведено '+money(row.transferred):''].filter(Boolean).join(' · ')||undefined} value={<Amount value={row.amount}/>}/>)}
+      {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={[reasons(row.id,row.amount),row.transferred?'Уже переведено '+money(row.transferred):''].filter(Boolean).join(' · ')||undefined} value={<Amount value={row.amount} forecast/>}/>)}
       <FinancialRow name="Досрочное погашение рассрочек" detail="Базовый план сохраняет банковский график. Выборочное закрытие можно рассчитать в разделе «Кредиты»." value={<Amount value={0}/>}/>
       {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{saved?'Изменить закреплённые суммы':'Закрепить суммы вручную'}</Button>}
     </Disclosure>}

@@ -234,7 +234,6 @@ details[open]>.disclosure-summary{margin-bottom:var(--space-2)}
 details[open]>.disclosure-summary>.disclosure-chevron{transform:rotate(180deg)}
 .disclosure-label{min-width:0;flex:1;overflow-wrap:anywhere}
 .account-card{padding-block:var(--space-2)}
-.account-card .disclosure-label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-2)}
 .account-card .amount{font-size:13px}
 .status{font-size:var(--type-caption);font-weight:600;color:var(--muted)}
 .status-success{color:var(--green)}
@@ -257,7 +256,6 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 @media(max-width:410px){
   .capital-summary .section-head{align-items:flex-start}
   .financial-row .row-value,.account-card .amount{font-size:12px}
-  .account-card .disclosure-label{gap:6px}
 }
 
 .envelope-figures{grid-template-columns:minmax(0,1fr) auto;gap:var(--space-1) var(--space-3)}
@@ -308,7 +306,8 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 .history-day>h2{margin-block:0 var(--space-1);font-size:var(--type-caption);color:var(--muted)}
 .transaction-income{color:var(--green)}
 .history-controls select{width:min(225px,100%)}
-.insight-list{display:grid;gap:var(--space-2);margin-block:var(--space-3);padding-inline-start:1.3em;list-style:disc}
+.insight-list{display:grid;gap:var(--space-1);margin-block:var(--space-3);padding:0;list-style:none}
+.insight-list li{padding:var(--space-2) var(--space-3);border-inline-start:2px solid var(--line);background:var(--soft);border-radius:var(--radius-control)}
 .analytics-figure{margin:0}
 .analytics-figure figcaption{font-size:var(--type-caption);color:var(--muted)}
 .analytics-legend{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-3);color:var(--muted);font-size:var(--type-caption)}
@@ -317,8 +316,7 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 .analytics-legend i.chart-projected{border-top:2px dashed var(--green)}
 .analytics-legend i.chart-target{border-top:2px dashed var(--attention)}
 .analytics-figure .chart{height:260px}
-.account-list{grid-template-columns:repeat(2,minmax(0,1fr))}
-.account-card[open],.account-card:has(>details[open]){grid-column:1/-1}
+.account-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 .account-card .savings-account-actions{padding-top:var(--space-1)}
 @media(max-width:620px){
   .account-list{grid-template-columns:1fr}
@@ -335,8 +333,22 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 .strategy-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:var(--space-3);margin-block:var(--space-3)}
 .strategy-card{display:flex;flex-direction:column;min-width:0;gap:var(--space-2)}
 .strategy-card :is(h3,p,dl){margin:0}
-.strategy-card>.button{margin-top:auto;align-self:flex-start;white-space:normal;text-align:start}
-.strategy-amount{display:contents}
+.strategy-card{border:1px solid var(--line);border-radius:var(--radius-card);padding:var(--space-3);cursor:pointer}
+.strategy-card:has(:checked){border-color:var(--accent);background:var(--soft)}
+.strategy-card:hover{border-color:var(--control-line)}
+.strategy-title{display:flex;align-items:center;gap:var(--space-2);min-height:var(--control)}
+.strategy-title input[type=radio]{width:16px;height:16px;min-height:0;flex:none;margin:0;accent-color:var(--accent)}
+.strategy-card p,.strategy-card dl{font-size:var(--type-caption)}
+.strategy-card dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+.strategy-card dd,.strategy-preview dd{margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.strategy-preview{padding:var(--space-3);background:var(--soft);border-radius:var(--radius-card);margin-block:var(--space-3)}
+.strategy-preview dl{display:block;margin-block:var(--space-2)}
+.strategy-preview dl>div{display:flex;justify-content:space-between;gap:var(--space-2);padding-block:var(--space-1)}
+.strategy-preview .button{white-space:normal}
+@media(max-width:790px){
+  .strategy-cards{grid-template-columns:1fr}
+  .strategy-title{min-height:var(--tap)}
+}
 
 .goal-hero,.goal-section{padding:clamp(14px,2vw,24px)}
 .goal-hero .page-heading{margin:0}
@@ -381,4 +393,29 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
   .goal-table td,.goal-table th{display:block;white-space:normal;border:0;text-align:start}
   .goal-table tbody td>span{display:block;color:var(--muted)}
   .goal-table tbody tr.goal-detail-row{border:0;padding:0}
+}
+
+
+.account-overview{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-2);padding-block:var(--space-2)}
+.account-overview h2{font-size:var(--type-body);overflow-wrap:anywhere}
+.account-overview .account-balance{font-size:clamp(13px,1.35vw,17px);font-weight:650}
+.account-card .account-metrics{padding:var(--space-2) var(--space-3);background:var(--soft);border-radius:var(--radius-control);font-size:var(--type-caption)}
+.account-card .account-metrics dd{max-width:none;overflow-wrap:anywhere}
+.account-card>details{margin-top:var(--space-2)}
+.account-card>details>.disclosure-summary{color:var(--muted);font-size:var(--type-caption)}
+.account-card .savings-account-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2)}
+.payment-meta{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1) var(--space-2)}
+.payment-meta .status{background:var(--soft);border-radius:var(--radius-control);padding:2px 6px}
+.month-distribution{margin-block:var(--space-3);padding:var(--space-2) var(--space-3);background:var(--soft);border-radius:var(--radius-card)}
+.month-distribution-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(48px,1fr) minmax(0,1.45fr);gap:var(--space-3);align-items:center;padding:var(--space-2) 0;border-top:1px solid var(--line)}
+.month-distribution-row>div:first-child{display:grid;gap:var(--space-1)}
+.month-distribution-row .progress{margin:0;background:var(--line)}
+.month-distribution-row small{color:var(--muted)}
+.debt-guidance{padding:var(--space-2) var(--space-3);background:var(--soft);border-radius:var(--radius-control)}
+.dialog{border-radius:var(--radius-card)}
+.dialog-header h2{font-size:var(--type-section)}
+@media(max-width:620px){
+  .month-distribution-row{grid-template-columns:1fr;gap:var(--space-1)}
+  button.list-row,button.event-row{min-height:var(--tap)}
+  .month-distribution-row>div:first-child{grid-template-columns:1fr auto;align-items:center}
 }

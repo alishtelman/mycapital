@@ -1,12 +1,12 @@
 'use client';
 
-import {days,effectiveDebt,first,forecast,loanScore,money,otbasyYield,sum,type Data,type Goal,type SavingsStrategy} from '../lib/finance';
+import {days,effectiveDebt,first,forecast,goalPurpose,loanScore,money,otbasyYield,sum,type Data,type Goal,type SavingsStrategy} from '../lib/finance';
 import {recommendRenewalTopup,type automaticSavings} from '../lib/savings-plan';
-import {useMemo,useState} from 'react';
+import {useId,useMemo,useState} from 'react';
 import {selectInstallmentPositions,simulateInstallmentPayoff} from '../lib/installment-positions';
 import {dayLabel} from './dashboard';
 import {Button} from './ui/button';
-import {Disclosure,Status} from './ui/finance';
+import {Disclosure,Status,forecastMoney} from './ui/finance';
 
 const advantages={
   yield:'Больше свободы для доходных вкладов при минимальном ОП.',
@@ -16,6 +16,8 @@ const advantages={
 
 export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,compact=false}:{compact?:boolean;data:Data;goal:Goal;day:string;period:string;
   planning:ReturnType<typeof automaticSavings>;busy:boolean;apply:(strategy:SavingsStrategy)=>void}){
+  const group=useId();
+  const [preview,setPreview]=useState<SavingsStrategy>();
   const [showOptions,setShowOptions]=useState(false);
   const options=useMemo(()=>{
     if(!showOptions)return null;
@@ -44,11 +46,14 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
     const {estimate}=profile.plan;
     const end=estimate.rows.find(row=>row.date===estimate.reached)??estimate.latest??estimate.deadline;
     const planned=estimate.deposits.filter(row=>first(row.date)===period);
-    const contributions=data.accounts.filter(account=>account.kind==='otbasy'||account.kind==='bcc')
+    const contributions=data.accounts.filter(account=>account.kind==='otbasy'||account.kind==='bcc'||goalPurpose(account)==='cushion')
       .map(account=>({id:account.id,name:account.name,amount:sum(planned.filter(row=>row.account===account.id).map(row=>row.amount))}));
+    const unassignedCushion=sum(planned.filter(row=>row.account==='').map(row=>row.amount));
+    if(unassignedCushion>0)contributions.push({id:'',name:'Финансовая подушка',amount:unassignedCushion});
     const signature=JSON.stringify([estimate.reached,end?.op,end?.capital,estimate.deposits.map(({date,account,amount})=>[date,account,amount])]);
     return {...profile,end,contributions,signature};
   });
+  const selected=statuses.find(profile=>profile.id===(preview??mode))??statuses.find(profile=>profile.id===planning.recommended.id);
   const same=statuses.every(item=>item.signature===statuses[0]?.signature);
   const pin=data.settings.monthlySavingPlan?.[period];
   const pinnedTotal=Object.values(pin??{}).reduce((total,value)=>total+value,0);
@@ -68,27 +73,37 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
       {statuses.map(profile=>{
         const {estimate}=profile.plan;
         const active=mode===profile.id&&!planning.hasPins;
-        return <article className="card strategy-card" key={profile.id}>
-          <h3>{profile.name}</h3>
-          <p>Целевой ОП {profile.target.toLocaleString('ru-KZ')} · {profile.id===planning.recommended.id?'Рекомендуем':active?'Выбрана':'Расчётный вариант'}</p>
+        return <label className="strategy-card" key={profile.id}>
+          <span className="strategy-title">
+            <input type="radio" name={group} checked={selected?.id===profile.id} onChange={()=>setPreview(profile.id)}/>
+            <strong>{profile.name}</strong>
+          </span>
+          {profile.id===planning.recommended.id&&<Status tone="success">Рекомендуем</Status>}
+          {active&&<Status>Действует</Status>}
           <dl>
-            <dt>Покупка по прогнозу</dt><dd>{estimate.reached?dayLabel(estimate.reached):'За горизонтом'}</dd>
-            <dt>Расчётный ОП</dt><dd>{profile.end?.op.toFixed(2)??'—'}</dd>
-            <dt>Накопления к покупке</dt><dd>{profile.end?money(profile.end.savings):'—'}</dd>
-            <dt>Доход по вкладам</dt><dd>{profile.end?money(profile.end.interest):'—'}</dd>
-            <dt>Финансовая подушка</dt><dd>{profile.end?money(profile.end.reserves):'—'}</dd>
-            {!compact&&profile.contributions.map(row=><div className="strategy-amount" key={row.id}><dt>{row.name}</dt><dd>{money(row.amount)}</dd></div>)}
-            {!compact&&<><dt>Рекомендуемое ЧДП</dt><dd>{money(0)}</dd></>}
+            <dt>Прогноз покупки</dt><dd>{estimate.reached?dayLabel(estimate.reached):'За горизонтом'}</dd>
+            <dt>ОП · цель / прогноз</dt><dd>{profile.target.toLocaleString('ru-KZ')} / {profile.end?.op.toLocaleString('ru-KZ',{maximumFractionDigits:2})??'—'}</dd>
+            <dt>Накопления</dt><dd>{profile.end?forecastMoney(profile.end.savings):'—'}</dd>
+            <dt>Доход по вкладам</dt><dd>{profile.end?forecastMoney(profile.end.interest):'—'}</dd>
           </dl>
           <p>{advantages[profile.id]}</p>
           {estimate.reached>goal.latest&&<p>Покупка позже допустимого срока.</p>}
-          {profile.plan.liquidity>0&&<p>Кассовый разрыв к желаемой дате {money(profile.plan.liquidity)}.</p>}
+          {profile.plan.liquidity>0&&<p>Кассовый разрыв к желаемой дате {forecastMoney(profile.plan.liquidity)}.</p>}
           {profile.end&&profile.end.op<loanScore(goal)&&<p>По прогнозу минимальный ОП ещё не достигнут.</p>}
-          <Button variant={profile.id===planning.recommended.id?'default':'outline'} disabled={active||busy}
-            onClick={()=>apply(profile.id)}>{active?'Стратегия действует':'Применить '+profile.name.toLocaleLowerCase('ru-KZ')}</Button>
-        </article>;
+        </label>;
       })}
     </div>
+    {selected&&<div className="strategy-preview">
+      {!compact&&<>
+        <h3>Распределение по выбранной стратегии · {dayLabel(period)}</h3>
+        <dl>{selected.contributions.map(row=><div key={row.id}><dt>{row.name}</dt><dd>{forecastMoney(row.amount)}</dd></div>)}
+          <div><dt>Досрочное погашение в базовом плане</dt><dd>{money(0)}</dd></div>
+        </dl>
+      </>}
+      <Button disabled={busy||mode===selected.id&&!planning.hasPins} onClick={()=>apply(selected.id)}>
+        {mode===selected.id&&!planning.hasPins?'Стратегия действует':'Применить выбранную стратегию'}
+      </Button>
+    </div>}
     {!compact&&<Button variant="outline" onClick={()=>setShowOptions(!showOptions )}>Почему именно так?</Button>}
     {showOptions&&options&&<div>
       {options.bcc&&<p>БЦК после окончания текущего вклада: {options.renewal

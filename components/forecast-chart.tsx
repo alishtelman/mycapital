@@ -1,7 +1,7 @@
 'use client';
 
 import {CartesianGrid,Line,LineChart,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
-import {money} from '../lib/finance';
+import {forecastMoney} from './ui/finance';
 import {dayLabel} from './dashboard';
 
 export type ChartPoint={date:string;actual?:number;projected?:number};
@@ -11,9 +11,9 @@ export default function ForecastChart({rows,caption,actual='Факт',projected=
   actual?:string;projected?:string;target?:number;desired?:string;reached?:string}){
   return <figure className="analytics-figure">
     <div className="analytics-legend" aria-label="Легенда, суммы в тенге">
-      <span><i className="chart-actual"/>{actual}</span>
+      {rows.some(row=>row.actual!==undefined)&&<span><i className="chart-actual"/>{actual}</span>}
       {rows.some(row=>row.projected!==undefined)&&<span><i className="chart-projected"/>{projected}</span>}
-      {target!==undefined&&<span><i className="chart-target"/>Цель {money(target)}</span>}
+      {target!==undefined&&<span><i className="chart-target"/>Цель {forecastMoney(target)}</span>}
       {desired&&<span><i className="chart-desired"/>Желаемая · {dayLabel(desired)}</span>}
       {reached&&<span><i className="chart-reached"/>Прогноз покупки · {dayLabel(reached)}</span>}
       <span>₸</span>
@@ -24,7 +24,7 @@ export default function ForecastChart({rows,caption,actual='Факт',projected=
           <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 4"/>
           <XAxis dataKey="date" tickFormatter={date=>dayLabel(date).replace(' г.','')} minTickGap={18} tickLine={false} tick={{fill:'var(--muted)',fontSize:10}}/>
           <YAxis tickFormatter={compact} tickLine={false} axisLine={false} tick={{fill:'var(--muted)',fontSize:10}} width={57}/>
-          <Tooltip labelFormatter={date=>dayLabel(String(date))} formatter={value=>money(Number(value))}
+          <Tooltip labelFormatter={date=>dayLabel(String(date))} formatter={value=>forecastMoney(Number(value))}
             contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:8,color:'var(--ink)'}}/>
           {target!==undefined&&<ReferenceLine y={target} ifOverflow="extendDomain" stroke="var(--attention)" strokeDasharray="3 4"/>}
           {desired!==reached&&desired&&rows.some(row=>row.date===desired)&&<ReferenceLine x={desired} stroke="var(--muted)" strokeDasharray="2 4"/>}
