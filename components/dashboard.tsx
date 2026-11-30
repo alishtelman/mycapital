@@ -1,7 +1,7 @@
 'use client';
 import {Amount,Disclosure,FinancialRow,PaymentRow,Progress,SectionHeading,Status,forecastMoney} from './ui/finance';
 import {Activity,ArrowDownLeft,ArrowLeftRight,ArrowUpRight,ChevronLeft,ChevronRight,Landmark,ShieldCheck,ShoppingBag,Wallet} from 'lucide-react';
-import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event,type Goal} from '../lib/finance';
+import {addDays,balance,calendar,cash,reserved,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event,type Goal} from '../lib/finance';
 import {safeEnvelopeSpending} from '../lib/envelopes';
 import {nextMonthPlan} from '../lib/month-plan';
 import {Button} from './ui/button';
@@ -25,7 +25,7 @@ function savingsRows(data:Data,prediction:ReturnType<typeof forecast>|null,perio
     return {id:account,name:data.accounts.find(a=>a.id===account)?.name??'Финансовая подушка',
       transferred,suggested:transferred+sum(rows.map(row=>row.amount))};
   });
-  return [...standard,...cushions].map(row=>({...row,amount:Math.max(0,(saved?.[row.id]??row.suggested)-row.transferred)}));
+  return [...standard,...cushions].map(row=>({...row,amount:Math.max(0,(prediction?.managed?row.suggested:saved?.[row.id]??row.suggested)-row.transferred)}));
 }
 
 export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,purchase,prediction,openPayment,openMonth}:{data:Data;date:string;go:(page:string)=>void;updateBalance:()=>void;income:(event?:Event)=>void;expense:()=>void;transfer:()=>void;purchase:()=>void;prediction:ReturnType<typeof forecast>|null;openPayment:(event:Event)=>void;openMonth:(period:string)=>void}){
@@ -114,6 +114,20 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
   const toSave=sum(deposits.map(row=>row.amount));
   const funded=sum(deposits.map(row=>row.transferred));
   const paidObligations=sum([...plan.obligations,...plan.paid].map(row=>row.paid));
+  const projection=prediction?.rows.filter(row=>first(row.date)===period)??[];
+  const purchaseTotal=sum(plan.obligations.filter(row=>row.id.startsWith('purchase@')).map(row=>row.amount));
+  const sources=[
+    ['Остаток на денежных счетах сегодня',cash(data)],
+    ['Доступно к распределению сегодня',Math.min(Math.max(0,cash(data)-reserved(data)),dailyBudget(data,date).save)],
+    ['Ликвидный остаток в начале периода',projection[0]?.openingLiquidity??0],
+    ['Уже поступило',received],
+    ['Будущие поступления',plan.income],
+    ['Планируемая выручка от продаж',sum(projection.map(row=>row.saleIncome))],
+    ['Вклады, доступные после окончания срока',sum(projection.map(row=>row.maturingBcc))],
+    ['Обязательные платежи',plan.paymentTotal-purchaseTotal],
+    ['Запланированные покупки',purchaseTotal],
+    ['План на жизнь',plan.life],
+  ] as const;
   const breakdown=[
     {label:'Обязательные платежи',planned:plan.paymentTotal+paidObligations,done:paidObligations},
     {label:'На жизнь',planned:plan.life,done:living},
@@ -126,7 +140,7 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
   const deadlineOp=prediction?.deadline?.op;
   const awards=governmentAwards(data);
   const reasons=(accountId:string,amount:number)=>{
-    if(saved?.[accountId]!==undefined)return 'Ваш план';
+    if(saved?.[accountId]!==undefined)return 'Ручное закрепление';
     const projected=(prediction?.deposits??[]).filter(row=>row.account===accountId&&first(row.date)===period);
     if(projected.length)return [...new Set(projected.map(row=>row.reason).filter(Boolean))].join(' · ');
     const account=data.accounts.find(row=>row.id===accountId);
@@ -159,9 +173,13 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
     <dl className="month-totals">
       {([
         ['Получено',received],['Ожидается',plan.income,true],['Нужно оплатить',plan.paymentTotal],
-        ['План на жизнь',plan.life,true],['Осталось накопить',toSave,true],
+        ['План на жизнь',plan.life,true],['План накоплений на месяц',toSave,true],
       ] as const).map(([name,amount,forecast])=><div key={name}><dt>{name}</dt><dd><Amount value={amount} forecast={forecast}/></dd></div>)}
     </dl>
+    <Disclosure summary="Из чего складывается план">
+      {sources.map(([name,amount])=><FinancialRow key={name} name={name} value={<Amount value={amount}/>}/>)}
+      <p className="month-saving-note">Поступления и продажи в прогнозе не входят в доступный остаток сегодня. Полученные доходы могут уже входить в остаток. Окончание вклада меняет доступность денег, доходом считается только процент.</p>
+    </Disclosure>
     {plan.incomeEvents.length>0&&<Disclosure summary="Поступления по датам">
       {plan.incomeEvents.map(e=><FinancialRow key={e.id} name={e.name} detail={shortDate(e.date)} value={<Amount value={remainingEvent(e,data.transactions)}/>}/>)}
     </Disclosure>}
@@ -178,12 +196,16 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
         <small><Amount value={done}/> {label==='На жизнь'?'выделено':label==='Накопления'?'переведено':'оплачено'} · план {forecastMoney(planned)}</small>
       </div>)}
     </section>
-    {strategies}
-    {deposits.length>0&&<Disclosure summary="В какие счета пополнить">
-      {deadlineOp!==undefined&&goal&&<p className="month-saving-note">ОП к желаемой дате: {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})} из {(loanScore(goal)+goal.buffer).toLocaleString('ru-KZ')} по плану с запасом.</p>}
+    {deposits.length>0&&<section className="month-allocation"><SectionHeading title="Куда направить деньги"/>
+      {deadlineOp!==undefined&&goal&&<p className="month-saving-note">Прогноз покупки с запасом · {dayLabel(prediction?.reached??'')}. ОП на {shortDate(goal.date)} {goal.date.slice(0,4)} — {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})}.
+        {prediction?.latest&&goal.latest!==goal.date&&<> На {shortDate(goal.latest)} {goal.latest.slice(0,4)} — {prediction.latest.op.toLocaleString('ru-KZ',{maximumFractionDigits:2})}.</>}
+        {prediction?.bankReady&&prediction.bankReady!==prediction.reached&&<> По минимальному порогу при выполнении остальных условий — {dayLabel(prediction.bankReady)}.</>}
+        {' '}Минимум {loanScore(goal).toLocaleString('ru-KZ')}, цель с запасом {(loanScore(goal)+goal.buffer).toLocaleString('ru-KZ')}.
+        {deadlineOp>=loanScore(goal)&&deadlineOp<loanScore(goal)+goal.buffer&&' Минимум достигнут, запас пока не набран.'}</p>}
       {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={[reasons(row.id,row.amount),row.transferred?'Уже переведено '+money(row.transferred):''].filter(Boolean).join(' · ')||undefined} value={<Amount value={row.amount} forecast/>}/>)}
       <FinancialRow name="Досрочное погашение рассрочек" detail="Базовый план сохраняет банковский график. Выборочное закрытие можно рассчитать в разделе «Кредиты»." value={<Amount value={0}/>}/>
       {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{saved?'Изменить закреплённые суммы':'Закрепить суммы вручную'}</Button>}
-    </Disclosure>}
+    </section>}
+    {strategies}
   </section>;
 }

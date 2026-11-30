@@ -1,12 +1,11 @@
 'use client';
 
-import {days,effectiveDebt,first,forecast,goalPurpose,loanScore,money,otbasyYield,sum,type Data,type Goal,type SavingsStrategy} from '../lib/finance';
-import {recommendRenewalTopup,type automaticSavings} from '../lib/savings-plan';
+import {planningMonths,first,goalPurpose,loanScore,money,otbasyYield,sum,type Data,type Goal,type SavingsStrategy} from '../lib/finance';
+import {comparePlanPayoff,conditionalFamilySavings,monthlySavingsRows,savingsPlanCsv,type automaticSavings} from '../lib/savings-plan';
 import {useId,useMemo,useState} from 'react';
-import {selectInstallmentPositions,simulateInstallmentPayoff} from '../lib/installment-positions';
-import {dayLabel} from './dashboard';
+import {dayLabel,shortDate} from './dashboard';
 import {Button} from './ui/button';
-import {Disclosure,Status,forecastMoney} from './ui/finance';
+import {Disclosure,FinancialRow,Status,forecastMoney} from './ui/finance';
 
 const advantages={
   yield:'Больше свободы для доходных вкладов при минимальном ОП.',
@@ -14,27 +13,20 @@ const advantages={
   conservative:'Больше запаса, если поступления или ставки изменятся.',
 };
 
-export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,compact=false}:{compact?:boolean;data:Data;goal:Goal;day:string;period:string;
-  planning:ReturnType<typeof automaticSavings>;busy:boolean;apply:(strategy:SavingsStrategy)=>void}){
+export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,clearPins,compact=false}:{compact?:boolean;data:Data;goal:Goal;day:string;period:string;
+  planning:ReturnType<typeof automaticSavings>;busy:boolean;apply:(strategy:SavingsStrategy)=>void;clearPins:()=>void}){
   const group=useId();
   const [preview,setPreview]=useState<SavingsStrategy>();
   const [showOptions,setShowOptions]=useState(false);
   const options=useMemo(()=>{
     if(!showOptions)return null;
-    const debt=data.debts.find(row=>row.kaspiMode==='aggregate'&&effectiveDebt(row,data).balance>0);
-    const selection=debt?selectInstallmentPositions(data,debt,5_000_000,'count'):null;
-    const {active,activeGoal}=planning;
-    let payoff:null|ReturnType<typeof forecast>=null;
-    if(debt&&selection?.spent){
-      try{
-        const preview=simulateInstallmentPayoff(data,debt,day,selection);
-        if(preview)payoff=forecast(preview,activeGoal,day,active.model,active.share===100?{allOtbasy:true}:{});
-      }catch{/* Updated bank schedules can make a prior selection invalid. */}
-    }
-    const bcc=data.accounts.find(row=>row.kind==='bcc'&&row.liquidity==='term'&&row.maturity>=day&&row.nominal);
-    const renewal=bcc?recommendRenewalTopup(data,activeGoal,day,active.model,active.estimate,bcc.id,bcc.maturity,bcc.termMonths||3,bcc.nominal!):null;
-    return {debt,selection,payoff,bcc,renewal};
+    return {
+      payoff:comparePlanPayoff(data,planning.activeGoal,day,planning.active),
+      family:conditionalFamilySavings(data,planning.activeGoal,day,planning.active),
+    };
   },[showOptions,data,day,planning]);
+  const recommendedPayoff=options?.payoff.filter(row=>row.plan?.estimate.reached&&row.plan.liquidity===0)
+    .sort((a,b)=>a.plan!.estimate.reached.localeCompare(b.plan!.estimate.reached)||(b.at?.capital??0)-(a.at?.capital??0)||a.amount-b.amount)[0];
   const deadline=planning.active.estimate.deadline;
   const target=loanScore(planning.activeGoal)+planning.activeGoal.buffer;
   const mainOtbasy=[...data.accounts].filter(row=>row.kind==='otbasy'&&row.goalIncluded!==false).sort((a,b)=>b.contract-a.contract)[0];
@@ -63,16 +55,15 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
   const needsUpdate=!!pin&&period>=first(day)&&cleared<pinnedTotal;
   const label=needsUpdate?'Требует обновления':pin?'Закреплён пользователем':'Автоматический';
   const cards=<div>
-    <p><Status tone={needsUpdate?'attention':'success'}>{label}</Status> · {planning.selected.name}</p>
-    {!compact&&<p>Рекомендация Tenge — <strong>{planning.recommended.name}</strong>. Суммы ниже относятся к {dayLabel(period)}. ОП, накопления и доход показаны на расчётную дату покупки или на допустимую дату, если условий ещё не хватает.</p>}
-    {planning.hasPins&&<p>Будущие суммы закреплены вручную. Применение стратегии перенесёт эти суммы в архив и обновит весь план. Проведённые операции и принятые резервы сохранятся.</p>}
-    {!compact&&deadline&&deadline.deficit>0&&<p>К желаемой дате на взнос и подушку не хватает {money(deadline.deficit)}. Ориентир дополнительного остатка — {money(Math.ceil(deadline.deficit/Math.max(1,Math.ceil(days(day,goal.date)/30.44))))} в месяц.</p>}
-    {!compact&&early>0&&<p>Чтобы закрыть разрыв по ОП проверьте ранний перевод в Отбасы порядка {money(early)}. Оценка предполагает перевод сейчас и сохранение обязательных резервов.</p>}
-    {same&&<p>Три стратегии дают одинаковое распределение при текущих ставках, сроках вкладов и платежах.</p>}
-    <div className="strategy-cards">
+    {!compact&&<p>Рекомендация Tenge — <strong>{planning.recommended.name}</strong>. Суммы ниже относятся к {dayLabel(period)}. </p>}
+    {planning.hasPins&&<p>Будущие суммы закреплены вручную. Сравнение использует автоматический расчёт. Ручные исключения остаются в действующем плане.</p>}
+    {!compact&&deadline&&deadline.deficit>0&&<p>К желаемой дате на взнос и подушку не хватает {money(deadline.deficit)}. Ориентир дополнительного остатка — {money(Math.ceil(deadline.deficit/Math.max(1,planningMonths(day,goal.date))))} в месяц.</p>}
+    {showOptions&&early>0&&<p>Чтобы закрыть разрыв по ОП проверьте ранний перевод в Отбасы порядка {money(early)}. Оценка для {shortDate(day)} {day.slice(0,4)} из свободных денег после резервов: ОП на {shortDate(goal.date)} вырастет с {deadline?.op.toFixed(2)} до {target.toFixed(2)} при прочих равных.</p>}
+    {same&&<p>Для всех трёх порогов лучшим оказался один вариант по дате покупки и капиталу среди проверенных вариантов.</p>}
+    <div className={same?"strategy-matching":"strategy-cards"}>
       {statuses.map(profile=>{
         const {estimate}=profile.plan;
-        const active=mode===profile.id&&!planning.hasPins;
+        const active=mode===profile.id;
         return <label className="strategy-card" key={profile.id}>
           <span className="strategy-title">
             <input type="radio" name={group} checked={selected?.id===profile.id} onChange={()=>setPreview(profile.id)}/>
@@ -80,13 +71,15 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
           </span>
           {profile.id===planning.recommended.id&&<Status tone="success">Рекомендуем</Status>}
           {active&&<Status>Действует</Status>}
-          <dl>
+          {!same&&<dl>
             <dt>Прогноз покупки</dt><dd>{estimate.reached?dayLabel(estimate.reached):'За горизонтом'}</dd>
-            <dt>ОП · цель / прогноз</dt><dd>{profile.target.toLocaleString('ru-KZ')} / {profile.end?.op.toLocaleString('ru-KZ',{maximumFractionDigits:2})??'—'}</dd>
+            <dt>Целевой ОП</dt><dd>{profile.target.toLocaleString('ru-KZ')}</dd>
+            <dt>ОП · {shortDate(goal.date)} / {shortDate(goal.latest)}</dt><dd>{estimate.deadline?.op.toFixed(2)??'—'} / {estimate.latest?.op.toFixed(2)??'—'}</dd>
             <dt>Накопления</dt><dd>{profile.end?forecastMoney(profile.end.savings):'—'}</dd>
             <dt>Доход по вкладам</dt><dd>{profile.end?forecastMoney(profile.end.interest):'—'}</dd>
-          </dl>
-          <p>{advantages[profile.id]}</p>
+          </dl>}
+          {!same&&<p>{advantages[profile.id]}</p>}
+          {profile.plan.termDecision&&<p>Условное переоткрытие БЦК под {profile.plan.termDecision.renewalRate}%. Подтвердите ставку и срок в банке.</p>}
           {estimate.reached>goal.latest&&<p>Покупка позже допустимого срока.</p>}
           {profile.plan.liquidity>0&&<p>Кассовый разрыв к желаемой дате {forecastMoney(profile.plan.liquidity)}.</p>}
           {profile.end&&profile.end.op<loanScore(goal)&&<p>По прогнозу минимальный ОП ещё не достигнут.</p>}
@@ -94,31 +87,36 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
       })}
     </div>
     {selected&&<div className="strategy-preview">
-      {!compact&&<>
+      {!compact&&(selected.id!==planning.selected.id||planning.hasPins)&&<>
         <h3>Распределение по выбранной стратегии · {dayLabel(period)}</h3>
         <dl>{selected.contributions.map(row=><div key={row.id}><dt>{row.name}</dt><dd>{forecastMoney(row.amount)}</dd></div>)}
-          <div><dt>Досрочное погашение в базовом плане</dt><dd>{money(0)}</dd></div>
         </dl>
       </>}
-      <Button disabled={busy||mode===selected.id&&!planning.hasPins} onClick={()=>apply(selected.id)}>
-        {mode===selected.id&&!planning.hasPins?'Стратегия действует':'Применить выбранную стратегию'}
+      <Button disabled={busy||mode===selected.id} onClick={()=>apply(selected.id)}>
+        {mode===selected.id?'Стратегия действует':'Применить выбранную стратегию'}
       </Button>
     </div>}
-    {!compact&&<Button variant="outline" onClick={()=>setShowOptions(!showOptions )}>Почему именно так?</Button>}
+    {!compact&&<Button variant="outline" onClick={()=>setShowOptions(!showOptions)} aria-expanded={showOptions}>Подробнее</Button>}
     {showOptions&&options&&<div>
-      {options.bcc&&<p>БЦК после окончания текущего вклада: {options.renewal
-        ?`если удастся переоткрыть под ${options.bcc.nominal}% номинальных, расчёт допускает доплату до ${money(options.renewal.topup)} при ОП ${options.renewal.op.toFixed(2)}. Подтвердите новую ставку и срок.`
-        :'в план включены условия действующего вклада. Для нового размещения подтвердите ставку и срок.'}</p>}
-      {options.debt&&<p>Kaspi: рекомендовано 0 ₸ дополнительного погашения при 0% годовых. {options.selection?.spent
-        ?`Если хотите уменьшить число договоров, из бюджета 50 000 ₸ можно направить ${money(options.selection.spent)} и закрыть ${options.selection.chosen.length}. ${options.payoff?.reached?'Покупка по оценке — '+dayLabel(options.payoff.reached)+'.':'Для пересчёта даты нужен сверенный индивидуальный график.'}`
-        :'Для выборочного закрытия нужна актуальная детализация договоров.'}</p>}
+      {options.family&&<section><h3>Госпремия · условный расчёт</h3>
+        {options.family.rows.map(row=><p key={row.name}>{row.name}: {row.opened?'пополнение':'открытие и пополнение'} {forecastMoney(row.deposit)}, потенциальная премия {forecastMoney(row.premium)}{row.assumed?' · дату выплаты нужно подтвердить':''}.</p>)}
+        <p>ОП к желаемой дате {options.family.estimate.deadline?.op.toFixed(2)??'—'} · капитал {forecastMoney(options.family.estimate.deadline?.capital??0)}. Расчёт ОП предполагает семейное объединение. Подтвердите право на премию, дату и условия объединения в банке.</p>
+      </section>}
+      {options.payoff.length>0&&<section><h3>Сравнение досрочного погашения Kaspi</h3>
+        {recommendedPayoff&&<p>По дате покупки и капиталу предпочтителен вариант «{recommendedPayoff.name}»{recommendedPayoff.preliminary?' по предварительной оценке':''}.</p>}
+        {options.payoff.map(row=><FinancialRow key={row.name} name={row.name} value={forecastMoney(row.amount)}
+          detail={row.plan?`Покупка: ${dayLabel(row.plan.estimate.reached)} · ОП ${row.at?.op.toFixed(2)??'—'} · капитал ${forecastMoney(row.at?.capital??0)} · ближайший платёж снизится на ${forecastMoney(row.reduction)} · упущенные проценты ${forecastMoney(row.interestLost??0)}${row.preliminary?' · предварительно':''}`:
+          'Недостаточно свободных средств либо нужна сверенная детализация графика.'}/>)}
+      </section>}
     </div>}
+    {selected&&<a className="button ghost" download={`tenge-${selected.id}.csv`} href={'data:text/csv;charset=utf-8,'+encodeURIComponent(savingsPlanCsv(monthlySavingsRows(data,selected.plan,selected.plan.estimate.reached||goal.latest)))}>Помесячный расчёт выбранной стратегии</a>}
     {data.settings.archivedMonthlySavingPlan?.[period]&&<Disclosure summary="Прежние закреплённые суммы">
       {Object.entries(data.settings.archivedMonthlySavingPlan[period]).map(([id,value])=><p key={id}>
         {data.accounts.find(row=>row.id===id)?.name??id} · {money(value)}</p>)}
     </Disclosure>}
-    {(mode!=='automatic'||planning.hasPins)&&<Button variant="outline" disabled={busy}
-      onClick={()=>apply('automatic')}>Вернуться к автоматическому плану</Button>}
+    {planning.hasPins&&<Button variant="outline" disabled={busy}
+      onClick={clearPins}>Снять ручные закрепления</Button>}
   </div>;
-  return compact?cards:<Disclosure summary="Стратегия накоплений">{cards}</Disclosure>;
+  return compact?cards:<><p><strong>{planning.selected.name}</strong> · <Status tone={needsUpdate?'attention':'neutral'}>{label}</Status>
+    {planning.active.termDecision&&<> · Условный план с переоткрытием БЦК под {planning.active.termDecision.renewalRate}%</>}</p><Disclosure summary="Сравнить стратегии">{cards}</Disclosure></>;
 }

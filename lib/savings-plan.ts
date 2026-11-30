@@ -1,4 +1,5 @@
-import {addDays,balance,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy,type SavingsStrategy} from './finance.ts';
+import {selectInstallmentPositions,simulateInstallmentPayoff} from './installment-positions.ts';
+import {addDays,balance,cash,reserved,planningMonths,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy,type SavingsStrategy} from './finance.ts';
 
 export type SavingsOptimization=ReturnType<typeof optimizeSavings>;
 
@@ -108,9 +109,7 @@ export function savingsCorrections(data:Data,goal:Goal,start:string,optimized:Sa
   const downPercent=Math.max(goal.down,goal.intermediate?50:0)/100;
   const priceLimit=downPercent&&optimized.model.price>0&&deadline.reserves>=goal.reserve?Math.floor(deadline.availableDown/downPercent*100/optimized.model.price):null;
   const limit=optimized.estimate.latest;
-  const firstContribution=start===first(start)?start:month(first(start),1);
-  let months=0;
-  for(let date=firstContribution;date<=goal.date;date=month(date,1))months++;
+  const months=planningMonths(start,goal.date);
   return {cashDeficit,opGap,earlyOpContribution,priceLimit,additionalMonthly:optimized.coverage?null:additionalMonthlyFunding(data,goal,start,optimized),monthlyLowerBound:months?Math.ceil(cashDeficit/months):cashDeficit,
     lateDeficit:limit?.deficit,lateOp:limit?.op,liquidity:optimized.liquidity};
 }
@@ -149,10 +148,14 @@ export function compareRiskProfiles(data:Data,goal:Goal,start:string,optimized:S
   ].map(profile=>({...profile,plan:profile.id==='balanced'?optimized:optimizeSavings(data,{...goal,buffer:profile.target-score},start,optimized.model)}));
 }
 
-export function applySavingsStrategy(data:Data,date:string,strategy:SavingsStrategy){
+export function applySavingsStrategy(data:Data,strategy:SavingsStrategy){
+  return {...data,settings:{...data.settings,savingsStrategy:strategy}};
+}
+
+export function clearSavingsPins(data:Data,date:string){
   const period=first(date);
   const pins=Object.entries(data.settings.monthlySavingPlan??{});
-  return {...data,settings:{...data.settings,savingsStrategy:strategy,
+  return {...data,settings:{...data.settings,
     monthlySavingPlan:Object.fromEntries(pins.filter(([month])=>month<period)),
     archivedMonthlySavingPlan:{...data.settings.archivedMonthlySavingPlan,...Object.fromEntries(pins.filter(([month])=>month>=period))},
   }};
@@ -160,7 +163,7 @@ export function applySavingsStrategy(data:Data,date:string,strategy:SavingsStrat
 
 export function automaticSavings(data:Data,goal:Goal,date:string,model?:Scenario){
   const hasPins=Object.keys(data.settings.monthlySavingPlan??{}).some(period=>period>=first(date));
-  const unpinned=hasPins?applySavingsStrategy(data,date,'automatic'):data;
+  const unpinned=hasPins?clearSavingsPins(data,date):data;
   const configuredGoal={...goal,buffer:Math.max(goal.buffer,Number((5.3-loanScore(goal)).toFixed(2)))};
   const balanced=optimizeSavings(unpinned,configuredGoal,date,model);
   const profiles=compareRiskProfiles(unpinned,configuredGoal,date,balanced);
@@ -172,6 +175,49 @@ export function automaticSavings(data:Data,goal:Goal,date:string,model?:Scenario
   const activeGoal={...goal,buffer:selected.target-loanScore(goal)};
   const active=hasPins?optimizeSavings(data,activeGoal,date,model):selected.plan;
   return {active,activeGoal,profiles,recommended,selected,hasPins};
+}
+
+export function comparePlanPayoff(data:Data,goal:Goal,date:string,active:SavingsOptimization){
+  const debt=data.debts.find(row=>row.kaspiMode==='aggregate'&&effectiveDebt(row,data).balance>0);
+  if(!debt)return [];
+  const baseDate=active.estimate.reached||goal.latest;
+  const baseline=active.estimate.rows.find(row=>row.date>=baseDate);
+  const budget=Math.floor(effectiveDebt(debt,data).balance/20);
+  return ([
+    ['По графику',null],['Закрыть мелкие','count'],['Снизить ближайший платёж','payment'],['Полное погашение','full'],
+  ] as const).map(([name,priority])=>{
+    const selection=priority?selectInstallmentPositions(data,debt,budget,priority):null;
+    const preview=selection&&selection.spent<=Math.max(0,cash(data)-reserved(data))?simulateInstallmentPayoff(data,debt,date,selection):null;
+    const plan=priority?(preview?optimizeSavings(preview,goal,date,active.model):null):active;
+    const at=plan?.estimate.rows.find(row=>row.date>=baseDate);
+    return {name,amount:selection?.spent??0,contracts:selection?.chosen.length??0,plan,at,baseDate,
+      reduction:selection?.estimate[0]?.reduction??0,interestLost:at?Math.max(0,(baseline?.interest??0)-at.interest):null,
+      preliminary:priority==='count'||priority==='payment'};
+  });
+}
+
+export function conditionalFamilySavings(data:Data,goal:Goal,date:string,active:SavingsOptimization){
+  const year=Number(date.slice(0,4));
+  const awards=governmentAwards(data);
+  const owners=new Set(awards.filter(row=>row.year===year).map(row=>data.accounts.find(account=>account.id===row.account)?.owner.trim().toLocaleLowerCase('ru')));
+  const missing=data.accounts.filter(account=>account.kind==='otbasy'&&goalShare(account)>0&&goalPurpose(account)==='down').flatMap(account=>{
+    const owner=account.owner.trim().toLocaleLowerCase('ru');
+    if(!owner||owners.has(owner)||!(data.settings.mrp[String(year)]>0))return [];
+    owners.add(owner);
+    return [{id:'hypothetical-bonus:'+account.id,account:account.id,year,date:`${year+1}-04-01`,eligible:account.eligible,credited:account.awarded,actual:0,eligibilityConfirmed:false}];
+  });
+  const hypothetical=[...awards,...missing].filter(row=>!row.actual&&!row.eligibilityConfirmed&&row.date>=date&&row.date<=goal.latest);
+  if(!hypothetical.length)return null;
+  const ids=new Set(hypothetical.map(row=>row.id));
+  const preview={...data,bonuses:[...data.bonuses,...missing].map(row=>ids.has(row.id)?{...row,eligibilityConfirmed:true}:row)};
+  const estimate=forecast(preview,goal,date,active.model,{conditionalBonus:true,allOtbasy:active.share===100,termDecision:active.termDecision});
+  const rows=hypothetical.flatMap(award=>{
+    const account=data.accounts.find(row=>row.id===award.account);
+    const deposit=sum(estimate.deposits.filter(row=>row.account===award.account&&row.date.startsWith(String(award.year))).map(row=>row.amount));
+    const premium=Math.floor(Math.min((data.settings.mrp[String(award.year)]??0)*200,Math.max(0,award.eligible+deposit-award.credited))*0.2);
+    return account&&premium>0?[{name:account.name,opened:account.opened,deposit,premium,date:award.date,assumed:missing.some(row=>row.id===award.id)}]:[];
+  });
+  return rows.length?{rows,estimate}:null;
 }
 
 export function compareSavingsStrategies(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){

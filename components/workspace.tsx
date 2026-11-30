@@ -20,7 +20,7 @@ import {KaspiSchedule} from './kaspi-schedule';
 import {paymentCalendarEvents,paymentGroups,preferredWorkspace} from '../lib/workspace-view';
 import {dataSchema} from '../lib/schema';
 import {Dashboard,MonthScreen,dayLabel,kinds,shortDate} from './dashboard';
-import {applySavingsStrategy,automaticSavings} from '../lib/savings-plan';
+import {applySavingsStrategy,clearSavingsPins,automaticSavings} from '../lib/savings-plan';
 import {SavingsStrategyCards} from './savings-strategy-cards';
 import ForecastChart from './forecast-chart';
 import {termDepositPreview} from '../lib/deposit-preview';
@@ -635,7 +635,7 @@ export function Workspace(){
   const savingsOptimization=planning?.active??null;
   const forecastGoal=planning?.activeGoal??goal;
   function activateStrategy(strategy:SavingsStrategy){
-    void persist(applySavingsStrategy(data,day,strategy),'Стратегия применена ко всем будущим месяцам');
+    void persist(applySavingsStrategy(data,strategy),'Стратегия сохранена');
   }
   const currentForecast=savingsOptimization?.estimate??null;
   function openMonthPayment(row:ReturnType<typeof nextMonthPlan>['obligations'][number],period:string){
@@ -1010,7 +1010,7 @@ export function Workspace(){
         {section==='dashboard'&&(!session||workspace)&&<Dashboard data={data} date={day} go={go} updateBalance={updateStartingCash} income={quickIncome} expense={quickExpense} transfer={()=>operation('transfer')} purchase={()=>assessPurchase()} prediction={currentForecast} openPayment={eventEditor} openMonth={period=>{setPlanPeriod(period);go('month');}}/>}
         {section==='month'&&<MonthScreen data={data} date={day} period={planPeriod||first(day)} prediction={currentForecast} changePeriod={setPlanPeriod}
           activeGoal={forecastGoal} strategies={goal&&planning&&<SavingsStrategyCards data={data} goal={goal} day={day}
-            period={planPeriod||first(day)} planning={planning} busy={busy} apply={activateStrategy}/>}
+            period={planPeriod||first(day)} planning={planning} busy={busy} apply={activateStrategy} clearPins={()=>void persist(clearSavingsPins(data,day),'Ручные суммы перенесены в архив')}/>}
           editPlan={editNextMonthPlan} openPayment={row=>openMonthPayment(row,planPeriod||first(day))} openBudget={()=>go('budget')} openPayments={()=>{setPointer(planPeriod||first(day));go('calendar');}}
           report={()=>{setReportPeriod(planPeriod||first(day));setShowReport(true);}}/>}
         {section==='checklist'&&<>{heading('План принят','Деньги отложены в Tenge. Отмечайте фактически выполненные действия.',<Button variant="outline" onClick={()=>go('month')}>Вернуться к плану</Button>)}{reservesPanel}</>}
@@ -1206,7 +1206,7 @@ export function Workspace(){
           {goal&&savingsOptimization&&<SavingsRoadmap data={data} goal={forecastGoal??goal} day={day} optimized={savingsOptimization}
             edit={()=>edit('goals',goal)} updateTask={updateRoadmap}
             strategies={planning&&<section className="card goal-section"><SectionHeading title="Стратегии накоплений" action={add('goals','Новая цель')}/>
-              <SavingsStrategyCards compact data={data} goal={goal} day={day} period={first(day)} planning={planning} busy={busy} apply={activateStrategy}/>
+              <SavingsStrategyCards compact data={data} goal={goal} day={day} period={first(day)} planning={planning} busy={busy} apply={activateStrategy} clearPins={()=>void persist(clearSavingsPins(data,day),'Ручные суммы перенесены в архив')}/>
             </section>}/>}
         </>}
         {section==='analytics'&&<>

@@ -419,3 +419,8 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
   button.list-row,button.event-row{min-height:var(--tap)}
   .month-distribution-row>div:first-child{grid-template-columns:1fr auto;align-items:center}
 }
+
+.month-allocation{margin-block:var(--space-3);border-top:1px solid var(--line);padding-top:var(--space-3)}
+.strategy-matching{display:grid;gap:var(--space-1);margin-block:var(--space-2)}
+.strategy-matching .strategy-card{padding-block:0}
+.strategy-matching .strategy-card>p{display:none}

@@ -59,7 +59,7 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
       .map(row=>({date:row.date,projected:row.availableDown+row.reserves}))];
   const forecastCaption=[
     forecastAt?(forecastAt.deficit>0?`К желаемой дате не хватает ${money(forecastAt.deficit)} на взнос и подушку.`:'К желаемой дате взнос и подушка обеспечены по расчёту.'):null,
-    forecastAt&&forecastAt.op<opTarget?`ОП ${forecastAt.op.toFixed(2)} при цели ${opTarget.toFixed(2)}.`:null,
+    forecastAt&&forecastAt.op<opTarget?`ОП ${forecastAt.op.toFixed(2)} к желаемой дате. ${forecastAt.op>=loanScore(goal)?'Минимальный ОП набран, пользовательский запас ещё нет.':`Минимум ${loanScore(goal).toFixed(2)}, цель с запасом ${opTarget.toFixed(2)}.`}`:null,
     estimate.reached?`Покупка по прогнозу — ${dayLabel(estimate.reached)}.`:'Дата покупки за горизонтом прогноза.',
   ].filter(Boolean).join(' ');
   const recommendations=[
@@ -140,7 +140,7 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
     <Disclosure className="card goal-details" summary="Подробности расчёта">
     <p>Порог ОП {loanScore(goal).toFixed(2)} · с вашим запасом {(loanScore(goal)+goal.buffer).toFixed(2)}. Семейный ОП требует сверки с банком. <a className="savings-source" href="https://hcsbk.kz/ru/faq/2562/2598/?SEC=2562">Условия Отбасы</a></p>
     {!goal.intermediate&&<p>Сейчас используется ОП из настроек цели. Для подтверждённого стандартного промежуточного займа действуют ориентиры 50% взноса и ОП от 5.</p>}
-    <p>Продажи учитываются по введённой оценке выручки. Расчёт основывается на банком подтверждённых суммах госпремий, если они ещё ожидают зачисления.</p>
+    <p>{optimized.termDecision&&<>Расчёт предполагает переоткрытие БЦК под {optimized.termDecision.renewalRate}% номинальных. Ставку и срок нужно подтвердить. </>}Продажи учитываются по введённой оценке выручки. Расчёт основывается на банком подтверждённых суммах госпремий, если они ещё ожидают зачисления.</p>
     {(otbasy.length>0||renewals.length>0)&&<div className="flow-day">
       <h3>Что проверить по вкладам</h3>
       {otbasy.map(account=>{

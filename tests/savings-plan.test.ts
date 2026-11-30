@@ -1,9 +1,10 @@
+import {nextMonthPlan} from '../lib/month-plan.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {downPayment,empty,forecast,loanScore,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
+import {downPayment,empty,forecast,loanScore,planningMonths,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
 import {settings as settingsSchema} from '../lib/schema.ts';
 
-import {applySavingsStrategy,automaticSavings,compareSavingsStrategies,monthlySavingsRows,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
+import {applySavingsStrategy,clearSavingsPins,automaticSavings,compareSavingsStrategies,monthlySavingsRows,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
 
 const tenge=(value:number)=>value*100;
 const today='2026-12-01';
@@ -217,20 +218,22 @@ test('пополняемый срочный вклад принимает ден
   assert.ok(estimate.rows[0].availableBcc>tenge(200_000));
 });
 
-test('стратегия действует на весь горизонт и архивирует будущие настройки без изменения операций',()=>{
+test('стратегия сохраняет ручные исключения, отдельная отмена переносит их в архив',()=>{
   const data=fixture();
   data.settings.monthlySavingPlan={'2026-11-01':{ot:tenge(10_000)},'2026-12-01':{ot:0,bcc:0},'2027-01-01':{ot:0,bcc:0}};
   const snapshot=structuredClone(data);
   const before=automaticSavings(data,goal,today,scenario);
   assert.ok(before.hasPins);
-  const updated=applySavingsStrategy(data,today,'conservative');
+  const updated=applySavingsStrategy(data,'conservative');
   const after=automaticSavings(updated,goal,today,scenario);
   assert.equal(after.selected.id,'conservative');
   assert.equal(after.activeGoal.buffer,after.selected.target-loanScore(goal));
-  assert.deepEqual(updated.settings.monthlySavingPlan,{'2026-11-01':{ot:tenge(10_000)}});
-  assert.deepEqual(Object.keys(updated.settings.archivedMonthlySavingPlan??{}),['2026-12-01','2027-01-01']);
-  assert.ok(after.active.estimate.deposits.some(item=>item.account==='ot'&&item.date.startsWith('2027-01')));
-  assert.equal(automaticSavings(applySavingsStrategy(updated,today,'automatic'),goal,today,scenario).hasPins,false);
+  assert.deepEqual(updated.settings.monthlySavingPlan,snapshot.settings.monthlySavingPlan);
+  const cleared=clearSavingsPins(updated,today);
+  assert.deepEqual(cleared.settings.monthlySavingPlan,{'2026-11-01':{ot:tenge(10_000)}});
+  assert.deepEqual(Object.keys(cleared.settings.archivedMonthlySavingPlan??{}),['2026-12-01','2027-01-01']);
+  assert.ok(after.hasPins);
+  assert.equal(automaticSavings(cleared,goal,today,scenario).hasPins,false);
   assert.deepEqual(updated.transactions,data.transactions);
   assert.deepEqual(data,snapshot);
 });
@@ -238,16 +241,57 @@ test('стратегия действует на весь горизонт и а
 test('формат рабочего пространства сохраняет выбранную стратегию и архив месячных сумм',()=>{
   const data=fixture();
   data.settings.monthlySavingPlan={'2027-01-01':{ot:tenge(20_000)}};
-  const updated=applySavingsStrategy(data,today,'yield');
+  const updated=applySavingsStrategy(data,'yield');
   const restored=settingsSchema.parse(JSON.parse(JSON.stringify(updated.settings)));
   assert.equal(restored.savingsStrategy,'yield');
-  assert.deepEqual(restored.archivedMonthlySavingPlan,{'2027-01-01':{ot:tenge(20_000)}});
+  assert.deepEqual(restored.monthlySavingPlan,{'2027-01-01':{ot:tenge(20_000)}});
 });
 
 test('автоматический план реагирует на подтверждённую смену ставки БЦК',()=>{
-  const data=applySavingsStrategy(fixture(),today,'balanced');
+  const data=applySavingsStrategy(fixture(),'balanced');
   const original=automaticSavings(data,goal,today,scenario);
   const adjusted={...data,accounts:data.accounts.map(row=>row.kind==='bcc'?{...row,nominal:1,rate:1}:row)};
   const recalculated=automaticSavings(adjusted,goal,today,scenario);
   assert.notEqual(recalculated.active.estimate.deadline?.interest,original.active.estimate.deadline?.interest);
+});
+
+
+test('подтверждённый семейный лимит участвует в оптимизации даже до открытия вклада',()=>{
+  const data=fixture();
+  data.accounts[1].opening+=tenge(1_000_000);
+  data.accounts[2]={...data.accounts[2],opening:0,opened:''};
+  data.settings.mrp['2026']=tenge(4_325);
+  data.bonuses=[{id:'wife-2026',account:'wife',year:2026,date:'2027-03-01',eligible:0,credited:0,actual:0,eligibilityConfirmed:true}];
+  const plan=optimizeSavings(data,goal,today,scenario);
+  assert.equal(plan.estimate.deposits.find(row=>row.account==='wife')?.amount,tenge(865_000));
+  assert.equal(plan.estimate.deadline?.bonus,tenge(173_000));
+});
+
+test('оптимизатор рассматривает переоткрытие без автопродления и проверяет доступность к сделке',()=>{
+  const data=fixture();
+  data.accounts[3]={...data.accounts[3],liquidity:'term',maturity:'2027-01-30',termMonths:3,nominal:16.7,rollover:false};
+  const plan=optimizeSavings(data,goal,today,scenario);
+  const renewed=plan.candidates.filter(row=>row.termDecision);
+  assert.ok(renewed.some(row=>row.termDecision?.renewalRate===16.7));
+  assert.ok(renewed.some(row=>(row.termDecision?.topup??0)>0));
+  assert.ok(renewed.every(row=>(row.estimate.rows.find(month=>month.date==='2027-02-28')?.availableBcc??0)===0));
+  assert.equal(data.accounts[3].rollover,false);
+});
+
+test('для дополнительного ежемесячного взноса с декабря по август есть девять дат',()=>{
+  assert.equal(planningMonths('2026-11-30','2027-08-31'),9);
+  assert.equal(planningMonths('2026-12-01','2027-08-31'),9);
+});
+
+test('план отдельно учитывает покупку и исключает уже оплаченную подписку',()=>{
+  const data=fixture();
+  data.rules.push({id:'subscription',name:'Подписка',date:'2026-12-02',kind:'expense',repeat:'once',amount:tenge(10_350),active:true});
+  data.events.push({id:'subscription@2026-12-02',date:'2026-12-02',rule:'subscription',name:'Подписка',kind:'expense',
+    amount:tenge(10_350),status:'received',comment:''});
+  const plan=nextMonthPlan(data,today,null,'2026-12-01');
+  assert.ok(!plan.obligations.some(row=>row.name==='Подписка'));
+  assert.equal(plan.paid.find(row=>row.name==='Подписка')?.paid,tenge(10_350));
+  const projected=forecast(data,goal,today,scenario,{});
+  assert.equal(projected.rows.find(row=>row.date==='2026-12-31')?.expenses,tenge(570_000));
+  assert.equal(projected.rows.find(row=>row.date==='2027-01-31')?.expenses,tenge(670_000));
 });
