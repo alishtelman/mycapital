@@ -1,7 +1,7 @@
 'use client';
 
 import {useMemo,useState} from 'react';
-import {balance,loanScore,money,month,nextBccMaturity,type Data,type Goal} from '../lib/finance';
+import {balance,governmentAwards,loanScore,money,month,nextBccMaturity,type Data,type Goal} from '../lib/finance';
 import {compareSavingsContracts,compareSavingsStrategies,monthlySavingsRows,renewalEstimates,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
 import {dayLabel,shortDate} from './dashboard';
 import {Button} from './ui/button';
@@ -15,6 +15,10 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
     [data,day,goal,optimized,showStrategies]);
   const contracts=useMemo(()=>showStrategies?compareSavingsContracts(data,goal,day,optimized.model):[],
     [data,day,goal,optimized.model,showStrategies]);
+  const year=day.slice(0,4);
+  const premiumBase=(data.settings.mrp[year]??0)*200;
+  const awards=governmentAwards(data).filter(award=>String(award.year)===year);
+  const otbasy=data.accounts.filter(account=>account.kind==='otbasy');
   const renewals=data.accounts.filter(account=>account.kind==='bcc'&&account.liquidity==='term'&&account.maturity>=day&&account.termMonths)
     .map(account=>{
       const from=nextBccMaturity(account,day);
@@ -40,6 +44,21 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
     <p>Порог ОП {loanScore(goal).toFixed(2)} · с вашим запасом {(loanScore(goal)+goal.buffer).toFixed(2)}. Семейный ОП требует сверки с банком. <a className="savings-source" href="https://hcsbk.kz/ru/faq/2562/2598/?SEC=2562">Условия Отбасы</a></p>
     {!goal.intermediate&&<p>Сейчас используется ОП из настроек цели. Для подтверждённого стандартного промежуточного займа действуют ориентиры 50% взноса и ОП от 5.</p>}
     <p>Продажи учитываются по введённой оценке выручки. Расчёт основывается на банком подтверждённых суммах госпремий, если они ещё ожидают зачисления.</p>
+    {(otbasy.length>0||renewals.length>0)&&<div className="flow-day">
+      <h3>Что проверить по вкладам</h3>
+      {otbasy.map(account=>{
+        const award=awards.find(row=>row.account===account.id);
+        if(award?.actual)return null;
+        const room=Math.max(0,premiumBase-Math.max(0,(award?.eligible??0)-(award?.credited??0)));
+        const limit=premiumBase?money(award?.eligibilityConfirmed?room:premiumBase):'лимита по МРП';
+        return <p key={account.id}><strong>{account.name}.</strong>{!account.opened?' Подтвердите открытие вклада.':''}
+          {' '}{award?.eligibilityConfirmed&&premiumBase
+            ? `До конца ${year} года осталось внести ${limit} для заполнения поощряемого лимита.`
+            : `До конца ${year} года ориентир — до ${limit}. Сверьте право на премию и остаток лимита в банке.`}</p>;
+      })}
+      {renewals.map(({account,from})=><p key={account.id}><strong>{account.name}.</strong> Действующий вклад можно пополнять по условиям договора до окончания срока {dateLabel(from)}.
+        После окончания можно открыть новый вклад. Сравните новую ставку, срок возврата и влияние более позднего перевода в Отбасы на ОП.</p>)}
+    </div>}
     {gaps&&<Disclosure summary="Почему меняется срок и что можно сделать">
       <dl>
         <dt>Нехватка взноса и подушки</dt><dd><Amount value={gaps.cashDeficit}/></dd>
