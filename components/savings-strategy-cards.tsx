@@ -14,7 +14,7 @@ const advantages={
   conservative:'Больше запаса, если поступления или ставки изменятся.',
 };
 
-export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply}:{data:Data;goal:Goal;day:string;period:string;
+export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,compact=false}:{compact?:boolean;data:Data;goal:Goal;day:string;period:string;
   planning:ReturnType<typeof automaticSavings>;busy:boolean;apply:(strategy:SavingsStrategy)=>void}){
   const [showOptions,setShowOptions]=useState(false);
   const options=useMemo(()=>{
@@ -57,12 +57,12 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply}:
     sum(planning.active.estimate.deposits.filter(item=>item.account===account&&first(item.date)===period).map(item=>item.amount)))+total,0);
   const needsUpdate=!!pin&&period>=first(day)&&cleared<pinnedTotal;
   const label=needsUpdate?'Требует обновления':pin?'Закреплён пользователем':'Автоматический';
-  return <Disclosure summary="Стратегия накоплений">
+  const cards=<div>
     <p><Status tone={needsUpdate?'attention':'success'}>{label}</Status> · {planning.selected.name}</p>
-    <p>Рекомендация Tenge — <strong>{planning.recommended.name}</strong>. Суммы ниже относятся к {dayLabel(period)}. ОП, накопления и доход показаны на расчётную дату покупки или на допустимую дату, если условий ещё не хватает.</p>
+    {!compact&&<p>Рекомендация Tenge — <strong>{planning.recommended.name}</strong>. Суммы ниже относятся к {dayLabel(period)}. ОП, накопления и доход показаны на расчётную дату покупки или на допустимую дату, если условий ещё не хватает.</p>}
     {planning.hasPins&&<p>Будущие суммы закреплены вручную. Применение стратегии перенесёт эти суммы в архив и обновит весь план. Проведённые операции и принятые резервы сохранятся.</p>}
-    {deadline&&deadline.deficit>0&&<p>К желаемой дате на взнос и подушку не хватает {money(deadline.deficit)}. Ориентир дополнительного остатка — {money(Math.ceil(deadline.deficit/Math.max(1,Math.ceil(days(day,goal.date)/30.44))))} в месяц.</p>}
-    {early>0&&<p>Чтобы закрыть разрыв по ОП проверьте ранний перевод в Отбасы порядка {money(early)}. Оценка предполагает перевод сейчас и сохранение обязательных резервов.</p>}
+    {!compact&&deadline&&deadline.deficit>0&&<p>К желаемой дате на взнос и подушку не хватает {money(deadline.deficit)}. Ориентир дополнительного остатка — {money(Math.ceil(deadline.deficit/Math.max(1,Math.ceil(days(day,goal.date)/30.44))))} в месяц.</p>}
+    {!compact&&early>0&&<p>Чтобы закрыть разрыв по ОП проверьте ранний перевод в Отбасы порядка {money(early)}. Оценка предполагает перевод сейчас и сохранение обязательных резервов.</p>}
     {same&&<p>Три стратегии дают одинаковое распределение при текущих ставках, сроках вкладов и платежах.</p>}
     <div className="strategy-cards">
       {statuses.map(profile=>{
@@ -77,8 +77,8 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply}:
             <dt>Накопления к покупке</dt><dd>{profile.end?money(profile.end.savings):'—'}</dd>
             <dt>Доход по вкладам</dt><dd>{profile.end?money(profile.end.interest):'—'}</dd>
             <dt>Финансовая подушка</dt><dd>{profile.end?money(profile.end.reserves):'—'}</dd>
-            {profile.contributions.map(row=><div className="strategy-amount" key={row.id}><dt>{row.name}</dt><dd>{money(row.amount)}</dd></div>)}
-            <dt>Рекомендуемое ЧДП</dt><dd>{money(0)}</dd>
+            {!compact&&profile.contributions.map(row=><div className="strategy-amount" key={row.id}><dt>{row.name}</dt><dd>{money(row.amount)}</dd></div>)}
+            {!compact&&<><dt>Рекомендуемое ЧДП</dt><dd>{money(0)}</dd></>}
           </dl>
           <p>{advantages[profile.id]}</p>
           {estimate.reached>goal.latest&&<p>Покупка позже допустимого срока.</p>}
@@ -89,7 +89,7 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply}:
         </article>;
       })}
     </div>
-    <Button variant="outline" onClick={()=>setShowOptions(!showOptions)}>Почему именно так?</Button>
+    {!compact&&<Button variant="outline" onClick={()=>setShowOptions(!showOptions )}>Почему именно так?</Button>}
     {showOptions&&options&&<div>
       {options.bcc&&<p>БЦК после окончания текущего вклада: {options.renewal
         ?`если удастся переоткрыть под ${options.bcc.nominal}% номинальных, расчёт допускает доплату до ${money(options.renewal.topup)} при ОП ${options.renewal.op.toFixed(2)}. Подтвердите новую ставку и срок.`
@@ -104,5 +104,6 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply}:
     </Disclosure>}
     {(mode!=='automatic'||planning.hasPins)&&<Button variant="outline" disabled={busy}
       onClick={()=>apply('automatic')}>Вернуться к автоматическому плану</Button>}
-  </Disclosure>;
+  </div>;
+  return compact?cards:<Disclosure summary="Стратегия накоплений">{cards}</Disclosure>;
 }

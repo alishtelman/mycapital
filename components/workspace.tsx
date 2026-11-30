@@ -1180,12 +1180,16 @@ export function Workspace(){
           })}
         </>}
         {section==='goals'&&<>
-          {heading('Финансовые цели','Настройте размер взноса, подушку и желаемый срок покупки.',add('goals','Новая цель'))}
+          {!goal&&heading('Финансовые цели','Настройте размер взноса, подушку и желаемый срок покупки.',add('goals','Новая цель'))}
           {!data.goals.length&&<Blank>Создайте цель, чтобы увидеть прогноз накоплений.</Blank>}
-          {data.goals.map(g=><section key={g.id} className="card"><div className="section-head"><div><h2>{g.name}</h2><p>{g.completed?'Завершена':shortDate(g.date)+' '+g.date.slice(0,4)+' · допустимо до '+shortDate(g.latest)}</p></div><Button variant="outline" onClick={()=>edit('goals',g)}>Изменить</Button></div>
+          {data.goals.filter(g=>g.id!==goal?.id).map(g=><section key={g.id} className="card"><div className="section-head"><div><h2>{g.name}</h2><p>{g.completed?'Завершена':shortDate(g.date)+' '+g.date.slice(0,4)+' · допустимо до '+shortDate(g.latest)}</p></div><Button variant="outline" onClick={()=>edit('goals',g)}>Изменить</Button></div>
             <dl><dt>Стоимость объекта</dt><dd>{money(g.price)}</dd><dt>Взнос · {g.down}%</dt><dd>{money(downPayment(g))}</dd><dt>Подушка</dt><dd>{money(g.reserve)}</dd><dt>Целевой ОП</dt><dd>{g.score} · далее {g.laterScore}</dd><dt>Предполагаемая аренда</dt><dd>{money(g.rentMin)} — {money(g.rentMax)}</dd></dl>
           </section>)}
-          {goal&&savingsOptimization&&<SavingsRoadmap data={data} goal={forecastGoal??goal} day={day} optimized={savingsOptimization} updateTask={updateRoadmap}/>}
+          {goal&&savingsOptimization&&<SavingsRoadmap data={data} goal={forecastGoal??goal} day={day} optimized={savingsOptimization}
+            edit={()=>edit('goals',goal)} updateTask={updateRoadmap}
+            strategies={planning&&<section className="card goal-section"><SectionHeading title="Стратегии накоплений" action={add('goals','Новая цель')}/>
+              <SavingsStrategyCards compact data={data} goal={goal} day={day} period={first(day)} planning={planning} busy={busy} apply={activateStrategy}/>
+            </section>}/>}
         </>}
         {section==='analytics'&&<>
           {heading('Аналитика','Итоги месяца и прогноз по вашим настройкам.')}

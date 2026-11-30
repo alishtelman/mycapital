@@ -1,15 +1,18 @@
 'use client';
 
-import {useMemo,useState} from 'react';
-import {balance,governmentAwards,loanScore,money,month,nextBccMaturity,type Data,type Goal} from '../lib/finance';
+import {Fragment,useMemo,useState} from 'react';
+import {balance,downPayment,first,goalHoldings,goalPurpose,goalShare,governmentAwards,loanScore,money,month,nextBccMaturity,sum,usedReserve,type Data,type Goal} from '../lib/finance';
 import {compareSavingsRisks,compareSavingsContracts,compareSavingsStrategies,monthlySavingsRows,renewalEstimates,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
 import {dayLabel,shortDate} from './dashboard';
 import {Button} from './ui/button';
-import {Amount,Blank,Disclosure,FinancialRow,SectionHeading,Status} from './ui/finance';
+import ForecastChart from './forecast-chart';
+import {capitalHistory} from '../lib/analytics-view';
+import {Amount,Blank,Disclosure,FinancialRow,Progress,SectionHeading} from './ui/finance';
 
-export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;goal:Goal;day:string;optimized:SavingsOptimization;
+export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategies:strategyCards}:{data:Data;goal:Goal;day:string;optimized:SavingsOptimization;edit:()=>void;strategies?:React.ReactNode;
   updateTask:(id:string,name:string,date:string,done:boolean)=>void}){
   const rows=useMemo(()=>monthlySavingsRows(data,optimized,[goal.latest,optimized.estimate.reached].sort().at(-1)!),[data,optimized,goal.latest]);
+  const [selectedMonth,setSelectedMonth]=useState<string|null>(null);
   const [showStrategies,setShowStrategies]=useState(false);
   const strategies=useMemo(()=>showStrategies?compareSavingsStrategies(data,goal,day,optimized):[],
     [data,day,goal,optimized,showStrategies]);
@@ -38,10 +41,103 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
   const tasks=useMemo(()=>savingsActions(data,goal,day,optimized),[data,goal,day,optimized]);
   const gaps=useMemo(()=>savingsCorrections(data,goal,day,optimized),[data,goal,day,optimized]);
   const sensitivity=useMemo(()=>savingsSensitivity(data,goal,day,optimized.model),[data,goal,day,optimized.model]);
-  return <section className="card">
-    <SectionHeading title="План накоплений по месяцам" description="Прогноз на основе ваших остатков, календаря и условий вкладов."/>
-    <p><Status tone={optimized.coverage?'success':'attention'}>{optimized.coverage?'Все условия модели к желаемой дате выполнены':'К желаемой дате остаются ограничения'}</Status></p>
-    <p>По прогнозу {optimized.estimate.reached?dayLabel(optimized.estimate.reached):'нет даты в ближайшие 36 месяцев'} · желаемый срок {dayLabel(goal.date)}–{dayLabel(goal.latest)}.</p>
+  const estimate=optimized.estimate;
+  const holdings=goalHoldings(data,{...goal,date:day});
+  const main=data.accounts.filter(account=>account.kind==='otbasy'&&goalShare(account)>0&&goalPurpose(account)==='down').sort((a,b)=>b.contract-a.contract)[0];
+  const target=estimate.deadline?.target??downPayment(goal)+goal.reserve;
+  const needDown=target-goal.reserve;
+  const opTarget=loanScore(goal)+goal.buffer;
+  const forecastAt=estimate.deadline??estimate.latest;
+  const progress=target>0?Math.max(0,holdings.total/target*100):0;
+  const shortage=Math.max(0,target-holdings.total);
+  const actualSeries=capitalHistory(data,day).map(({date})=>{
+    const historic=goalHoldings({...data,transactions:data.transactions.filter(entry=>entry.date<=date)},{...goal,date});
+    return {date,actual:historic.downPaymentFunds+historic.cushion};
+  });
+  const chartRows=[...actualSeries.slice(0,-1),{...actualSeries.at(-1)!,projected:actualSeries.at(-1)!.actual},
+    ...estimate.rows.filter(row=>row.date>day&&first(row.date)<=first([goal.latest,estimate.reached].sort().at(-1)!))
+      .map(row=>({date:row.date,projected:row.availableDown+row.reserves}))];
+  const forecastCaption=[
+    forecastAt?(forecastAt.deficit>0?`К желаемой дате не хватает ${money(forecastAt.deficit)} на взнос и подушку.`:'К желаемой дате взнос и подушка обеспечены по расчёту.'):null,
+    forecastAt&&forecastAt.op<opTarget?`ОП ${forecastAt.op.toFixed(2)} при цели ${opTarget.toFixed(2)}.`:null,
+    estimate.reached?`Покупка по прогнозу — ${dayLabel(estimate.reached)}.`:'Дата покупки за горизонтом прогноза.',
+  ].filter(Boolean).join(' ');
+  const recommendations=[
+    gaps&&gaps.cashDeficit>0?{title:`Добавить ${money(gaps.monthlyLowerBound)} в месяц`,detail:`Разрыв по взносу и подушке к ${dateLabel(goal.date)} — ${money(gaps.cashDeficit)}.`}:null,
+    gaps&&gaps.opGap>0&&gaps.earlyOpContribution?{title:`Рассмотреть ранний взнос ${money(gaps.earlyOpContribution)}`,detail:`Расчёт для ОП к ${dateLabel(goal.date)} при текущей ставке. Используйте только свободные деньги.`}:null,
+    ...tasks.filter(task=>!data.settings.roadmap?.[task.id]?.done&&/^(maturity|score|approval|debt):/.test(task.id)).map(task=>({
+      title:task.name,detail:dateLabel(data.settings.roadmap?.[task.id]?.date??task.date),
+    })),
+  ].filter(item=>item!==null).slice(0,3);
+  const columns=['Отбасы','Отбасы супруги','БЦК','Подушка','ЧДП','Накопления','ОП'];
+  const periodValues=rows.map(row=>{
+    const deposits=(predicate:(id:string)=>boolean)=>sum(row.deposits.filter(item=>predicate(item.id)).map(item=>item.amount));
+    const kind=(id:string)=>data.accounts.find(account=>account.id===id)?.kind;
+    const cushion=(id:string)=>!id||data.accounts.some(account=>account.id===id&&goalPurpose(account)==='cushion');
+    const earlyDebt=sum(data.plans.filter(plan=>plan.status==='accepted'&&first(plan.date)===row.period)
+      .flatMap(plan=>plan.items.filter(item=>item.group==='debt').map(item=>Math.max(0,item.amount-usedReserve(data.transactions,item.id)))));
+    const values=[deposits(id=>id===main?.id&&!cushion(id)),deposits(id=>kind(id)==='otbasy'&&id!==main?.id&&!cushion(id)),
+      deposits(id=>kind(id)==='bcc'&&!cushion(id)),deposits(cushion),earlyDebt,row.savings].map(money);
+    return {row,values:[...values,row.op.toFixed(2)]};
+  });
+  const detailRow=rows.find(row=>row.period===selectedMonth);
+  const monthDetail=detailRow&&<div className="goal-month-detail" aria-live="polite"><div className="section-head">
+        <h3>Расчёт · {dayLabel(detailRow.period)}</h3>
+        <Button variant="ghost" onClick={()=>setSelectedMonth(null)}>Закрыть расчёт</Button></div>
+        <dl><dt>Начальный капитал</dt><dd>{money(detailRow.opening)}</dd><dt>Поступления · план / факт</dt><dd>{money(detailRow.income)} / {money(detailRow.actualIncome)}</dd>
+          <dt>Расходы · план / факт</dt><dd>{money(detailRow.expenses)} / {money(detailRow.actualExpenses)}</dd>
+          <dt>Продажи / госпремия</dt><dd>{money(detailRow.sale)} / {money(detailRow.bonus)}</dd>
+          <dt>Ожидаемые проценты</dt><dd>{money(detailRow.interest)}</dd><dt>Доступный остаток</dt><dd>{money(detailRow.liquid)}</dd>
+          <dt>Разрыв по взносу и подушке</dt><dd>{money(detailRow.deficit)}</dd><dt>Итоговый капитал с активами</dt><dd>{money(detailRow.capital)}</dd></dl>
+        {detailRow.deposits.map(deposit=><FinancialRow key={deposit.id} name={deposit.name} detail={`${deposit.reason||'Пополнения'} · факт ${money(deposit.funded)}`} value={money(deposit.amount)}/>)}
+      </div>;
+  return <>
+    <section className="card capital-summary goal-hero">
+      <SectionHeading page title={goal.name} description={`Стоимость квартиры ${money(goal.price)}`}
+        action={<Button variant="outline" onClick={edit}>Изменить цель</Button>}/>
+      <div className="goal-hero-value"><div><p>Капитал для цели</p><Amount className="large" value={holdings.total}/></div>
+        <strong>{progress.toLocaleString('ru-KZ',{maximumFractionDigits:1})}%</strong></div>
+      <Progress className="goal-progress" label="Доля накопленного капитала" value={progress}/>
+      <p>Цель {money(target)} · осталось {money(shortage)}</p>
+      <div className="goal-dates"><div><small>Желаемая покупка</small><strong>{dateLabel(goal.date)}</strong></div>
+        <div><small>Покупка по прогнозу</small><strong>{estimate.reached?dateLabel(estimate.reached):'За горизонтом прогноза'}</strong></div></div>
+    </section>
+    <section className="card goal-section">
+      <SectionHeading title="Условия готовности" description={`Прогноз на ${dateLabel(forecastAt?.date??goal.date)}`}/>
+      <div className="goal-readiness">
+        {[
+          {name:'Первоначальный взнос',actual:money(holdings.downPaymentFunds),forecast:forecastAt?money(forecastAt.availableDown):'—',target:money(needDown)},
+          {name:'Финансовая подушка',actual:money(holdings.cushion),forecast:forecastAt?money(forecastAt.reserves):'—',target:money(goal.reserve)},
+          {name:'ОП Отбасы',actual:main?main.score.toLocaleString('ru-KZ',{maximumFractionDigits:4}):'—',forecast:forecastAt?.op.toFixed(2)??'—',target:opTarget.toFixed(2)},
+        ].map(metric=><div key={metric.name}><h3>{metric.name}</h3><strong>{metric.actual}</strong>
+          <dl><dt>Прогноз</dt><dd>{metric.forecast}</dd><dt>Нужно</dt><dd>{metric.target}</dd></dl></div>)}
+      </div>
+      <p className="goal-note">Готовность взноса учитывает доступные средства. В капитал цели также входят рыночные активы и срочные вклады до окончания срока.</p>
+    </section>
+    {recommendations.length>0&&<section className="card goal-section">
+      <SectionHeading title="Что поможет приблизить покупку"/>
+      <ul className="goal-actions">{recommendations.map(item=><li key={item.title}><strong>{item.title}</strong><p>{item.detail}</p></li>)}</ul>
+    </section>}
+    <section className="card goal-section goal-chart"><SectionHeading title="Накопления к покупке"/>
+      <ForecastChart rows={chartRows} actual="Доступные накопления · факт" projected="Доступные накопления · прогноз"
+        target={target} desired={goal.date} reached={estimate.reached} caption={forecastCaption}/>
+    </section>
+    {strategyCards}
+    <section className="card goal-section">
+      <SectionHeading title="Помесячная дорожная карта"/>
+      {periodValues.length>0?<div className="goal-table-wrap"><table className="goal-table">
+        <thead><tr><th scope="col">Месяц</th>{columns.map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{periodValues.map(({row,values})=>{
+          const reached=!!estimate.reached&&row.period===first(estimate.reached);
+          return <Fragment key={row.period}><tr className={reached?'goal-reached':undefined}>
+            <th scope="row"><Button variant="ghost" aria-expanded={selectedMonth===row.period} onClick={()=>setSelectedMonth(selectedMonth===row.period?null:row.period)}>{dayLabel(row.period)}</Button>
+              {reached&&<small>Цель по прогнозу</small>}</th>
+            {values.map((value,index)=><td key={columns[index]}><span>{columns[index]}</span><strong>{value}</strong></td>)}
+          </tr>{selectedMonth===row.period&&<tr className="goal-detail-row"><td colSpan={columns.length+1}>{monthDetail}</td></tr>}</Fragment>;
+        })}</tbody>
+      </table></div>:<Blank>В выбранном периоде нет будущих расчётных месяцев.</Blank>}
+    </section>
+    <Disclosure className="card goal-details" summary="Подробности расчёта">
     <p>Порог ОП {loanScore(goal).toFixed(2)} · с вашим запасом {(loanScore(goal)+goal.buffer).toFixed(2)}. Семейный ОП требует сверки с банком. <a className="savings-source" href="https://hcsbk.kz/ru/faq/2562/2598/?SEC=2562">Условия Отбасы</a></p>
     {!goal.intermediate&&<p>Сейчас используется ОП из настроек цели. Для подтверждённого стандартного промежуточного займа действуют ориентиры 50% взноса и ОП от 5.</p>}
     <p>Продажи учитываются по введённой оценке выручки. Расчёт основывается на банком подтверждённых суммах госпремий, если они ещё ожидают зачисления.</p>
@@ -112,30 +208,12 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
         {options.map(option=><FinancialRow key={option.rate} name={option.rate.toLocaleString('ru-KZ')+'% годовых'} value={money(option.interest)}/>)}
       </div>)}
     </Disclosure>}
-    <Disclosure summary="Как рассчитан прогноз?">
-      <p>В помесячной таблице показаны исходный капитал, движения, остаток и условия готовности. Процентные ставки будущих вкладов и семейный ОП требуют подтверждения.</p>
-      {rows.length>0&&<Button variant="outline" onClick={exportPlan}>Скачать прогноз CSV</Button>}
+    <p>ОП = банковское вознаграждение × 1 000 ÷ договорная сумма. В прогнозе используется номинальная ставка и действующие даты доступа к деньгам.</p>
+    <Disclosure summary="Полный денежный поток по месяцам">
+      {rows.map(row=><FinancialRow key={row.period} name={dayLabel(row.period)} value={money(row.capital)}
+        detail={`Начальный капитал ${money(row.opening)} · доходы ${money(row.income)} · расходы ${money(row.expenses)} · продажи ${money(row.sale)} · проценты ${money(row.interest)} · госпремия ${money(row.bonus)}`}/>)}
     </Disclosure>
-    {!rows.length&&<Blank>В выбранном периоде нет будущих расчётных месяцев.</Blank>}
-    {rows.map((row,index)=><Disclosure key={row.period} open={index===0||undefined} summary={<>{dayLabel(row.period)} · <Amount value={row.savings}/></>}>
-      <dl className="savings-month-figures">
-        <dt>{index===0?'Капитал на дату расчёта':'Начальный капитал'}</dt><dd><Amount value={row.opening}/></dd>
-        <dt>Поступления · план / факт</dt><dd><Amount value={row.income}/> / <Amount value={row.actualIncome}/></dd>
-        <dt>Расходы · план / факт</dt><dd><Amount value={row.expenses}/> / <Amount value={row.actualExpenses}/></dd>
-        {row.sale>0&&<><dt>Продажа активов · план</dt><dd><Amount value={row.sale}/></dd></>}
-        <dt>Ожидаемые проценты</dt><dd><Amount value={row.interest}/></dd>
-        {row.bonus>0&&<><dt>Госпремия по данным банка</dt><dd><Amount value={row.bonus}/></dd></>}
-        <dt>Доступный остаток</dt><dd><Amount value={row.liquid}/></dd>
-        <dt>Нехватка взноса и подушки</dt><dd><Amount value={row.deficit}/></dd>
-        <dt>Прогноз ОП</dt><dd>{row.op.toFixed(2)}</dd>
-        <dt>Итоговые накопления к цели</dt><dd><Amount value={row.savings}/></dd>
-        <dt>Итоговый капитал с активами</dt><dd><Amount value={row.capital}/></dd>
-      </dl>
-      <p>План показывает будущие операции с даты расчёта. Факт включает записанные операции бюджетного месяца.</p>
-      {row.deposits.map(deposit=><FinancialRow key={deposit.id} name={deposit.name}
-        detail={(deposit.reason||(deposit.funded?'Записанный перевод':'Пополнение не запланировано'))+' · факт '+money(deposit.funded)}
-        value={<Amount value={deposit.amount}/>}/>)}
-    </Disclosure>)}
+    {rows.length>0&&<Button variant="outline" onClick={exportPlan}>Скачать прогноз CSV</Button>}
     <Disclosure summary="Дорожная карта"><div>
       {tasks.map(task=>{
         const saved=data.settings.roadmap?.[task.id];
@@ -145,5 +223,6 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
           value={task.amount?money(task.amount):undefined} onClick={()=>updateTask(task.id,task.name,date,done)}/>;
       })}
     </div></Disclosure>
-  </section>;
+    </Disclosure>
+  </>;
 }
