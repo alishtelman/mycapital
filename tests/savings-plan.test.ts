@@ -201,3 +201,16 @@ test('CSV раскрывает разрыв и защищает название
   assert.ok(csv.includes('"\'=2+2 · пополнение, ₸"'));
   assert.equal(csv.split('\r\n').length,rows.length+1);
 });
+
+test('пополняемый срочный вклад принимает деньги до окончания в том же месяце',()=>{
+  const data=empty();
+  data.accounts=[account('cash','cash',0),account('bcc','bcc',100_000,{nominal:15,rate:17,liquidity:'term',maturity:'2026-12-30'})];
+  data.rules=[
+    {id:'before',name:'До окончания',kind:'income',amount:tenge(100_000),date:'2026-12-20',repeat:'once',active:true},
+    {id:'after',name:'После окончания',kind:'income',amount:tenge(50_000),date:'2026-12-31',repeat:'once',active:true},
+  ];
+  const estimate=forecast(data,{...goal,reserve:0},today,scenario,{});
+  assert.deepEqual(estimate.deposits.filter(row=>row.account==='bcc').map(row=>[row.date,row.amount]),
+    [['2026-12-29',tenge(100_000)]]);
+  assert.ok(estimate.rows[0].availableBcc>tenge(200_000));
+});

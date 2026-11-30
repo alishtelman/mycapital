@@ -568,20 +568,26 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
     let available=save-toReserve;
     const explicit=d.settings.monthlySavingPlan?.[period];
     const credit=(account:Account,value:number,reason?:string)=>{
-      const amount=Math.min(available,Math.max(0,value));
+      const earlyTermFunding=policy&&account.kind==='bcc'&&account.liquidity==='term'&&account.maturity<until;
+      // The month may include income received after the deposit closes.
+      const lateFunding=earlyTermFunding
+        ? scaledIncome(candidates.filter(event=>event.date>=account.maturity))+
+          sum(periodSales.filter(sale=>sale.date>=account.maturity).map(sale=>sale.amount))
+        : 0;
+      const amount=Math.min(Math.max(0,available-lateFunding),Math.max(0,value));
       if(amount<=0)return 0;
       const balances=account.kind==='otbasy'?otBalances:bccBalances;
       balances.set(account.id,(balances.get(account.id)??0)+amount);
       if(account.kind==='otbasy')otbasy+=amount;else bcc+=amount;
       available-=amount;liquid-=amount;
-      deposits.push(policy?{date,account:account.id,amount,reason}:{date,account:account.id,amount});
+      deposits.push(policy?{date:earlyTermFunding?addDays(account.maturity,-1):date,account:account.id,amount,reason}:{date,account:account.id,amount});
       return amount;
     };
     const planningDate=policy&&until>addDays(goal.date,1)
       ? until<=addDays(goal.latest,1)?goal.latest:month(boundary,3)
       : goal.date;
     const eligibleBcc=bccAccounts.filter(a=>availableForGoal(a,planningDate)&&(!policy||
-      (a.liquidity!=='term'||a.maturity>=until)));
+      (a.liquidity!=='term'||a.maturity>date)));
     const bestBcc=eligibleBcc.filter(a=>(a.nominal??a.rate)>Math.max(0,...accounts.map(a=>a.rate)))
       .sort((a,b)=>(b.nominal??b.rate)-(a.nominal??a.rate))[0];
     const eligible=[...accounts,...eligibleBcc];

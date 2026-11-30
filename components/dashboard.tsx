@@ -128,7 +128,7 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
       if(!maturity)return 'Укажите дату окончания вклада или доступность снятия в «Накоплениях»';
       const maturityLabel=shortDate(maturity)+' '+maturity.slice(0,4);
       if(maturity<period)return 'Для нового пополнения внесите условия переоткрытия. Прежний срок закончился '+maturityLabel+'.';
-      return 'Вклад действует до '+maturityLabel+'. План не предлагает пополнение в этом месяце. После окончания можно сравнить условия нового вклада.';
+      return 'Вклад можно пополнять до окончания срока '+maturityLabel+'. Прогноз считает деньги доступными к снятию с даты окончания. В этом месяце автоматический план не предлагает взнос в БЦК.';
     }
     if(account?.kind==='otbasy'&&!amount&&period>=first(date)&&year===date.slice(0,4)){
       const cap=(data.settings.mrp[year]??0)*200;
