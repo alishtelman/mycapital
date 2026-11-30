@@ -1,4 +1,4 @@
-import {addDays,balance,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario} from './finance.ts';
+import {addDays,balance,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy} from './finance.ts';
 
 export type SavingsOptimization=ReturnType<typeof optimizeSavings>;
 
@@ -22,7 +22,7 @@ export function monthlySavingsRows(data:Data,optimized:SavingsOptimization,until
       actualIncome:sum(actual.filter(row=>row.kind==='income').map(row=>row.amount)),
       actualExpenses:sum(actual.filter(row=>row.kind==='expense').map(row=>row.amount)),
       sale:sum(parts.map(row=>row.saleIncome)),interest:end.interest-interest,bonus:end.bonus-bonus,
-      op:end.op,savings:end.savings,capital:end.capital,deposits});
+      op:end.op,liquid:end.liquid,deficit:end.deficit,savings:end.savings,capital:end.capital,deposits});
     opening=end.capital;
     interest=end.interest;
     bonus=end.bonus;
@@ -120,4 +120,53 @@ export function savingsSensitivity(data:Data,goal:Goal,date:string,model:Scenari
     withoutSales:forecast(data,goal,date,model,{excludeSales:true}).deadline,
     verifiedBonus:forecast(data,goal,date,model,{conditionalBonus:true}).deadline,
   };
+}
+
+export function compareSavingsStrategies(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
+  const next=month(first(start),1);
+  const withSales=(date:string,fraction:number):Data=>({...data,settings:{...data.settings,
+    plannedSales:data.accounts.filter(account=>account.kind==='market'&&goalShare(account)>0).flatMap(account=>{
+      const value=Math.floor(balance(account,data.transactions)*fraction);
+      return value>0?[{id:'preview:'+account.id,account:account.id,date,value,
+        proceeds:Math.round(value*(1-account.fee/100))}]:[];
+    }),
+  }});
+  const cases:{id:string;name:string;data:Data;policy:SavingsPolicy}[]=[
+    {id:'all',name:'Весь доступный остаток в Отбасы',data,policy:{allOtbasy:true}},
+    {id:'50',name:'До 50 000 ₸ в месяц в Отбасы',data,policy:{fixedOtbasy:5_000_000}},
+    {id:'100',name:'До 100 000 ₸ в месяц в Отбасы',data,policy:{fixedOtbasy:10_000_000}},
+    {id:'early',name:'Продажа в следующем месяце · выручка в Отбасы',data:withSales(next,1),policy:{allOtbasy:true}},
+    {id:'later',name:'Продажа через месяц · упор на доступный БЦК',data:withSales(month(next,1),1),policy:{fixedOtbasy:0}},
+    {id:'partial',name:'Частичная продажа через два месяца · распределение по плану',data:withSales(month(next,2),0.5),policy:{}},
+  ];
+  const compare=cases.map(item=>({id:item.id,name:item.name,estimate:forecast(item.data,goal,start,optimized.model,item.policy)}));
+  return [...compare,{id:'dynamic',name:'Рекомендация по текущим настройкам',estimate:optimized.estimate}];
+}
+
+export function compareSavingsContracts(data:Data,goal:Goal,start:string,scenario:Scenario){
+  const main=data.accounts.filter(account=>account.kind==='otbasy'&&goalShare(account)>0)
+    .sort((a,b)=>b.contract-a.contract)[0];
+  if(!main?.contract||!goal.price||main.contract===goal.price)return [];
+  return [
+    {id:'current',price:main.contract,contract:main.contract},
+    {id:'adjusted',price:goal.price,contract:goal.price},
+  ].map(settings=>{
+    const accounts=data.accounts.map(account=>account.id===main.id?{...account,futureContract:settings.contract}:account);
+    const estimate=optimizeSavings({...data,accounts},{...goal,price:settings.price},start,scenario).estimate;
+    return {...settings,estimate};
+  });
+}
+
+export function renewalEstimates(principal:number,from:string,to:string,nominalRates:number[]){
+  const termDays=days(from,to);
+  return nominalRates.map(rate=>({rate,interest:depositYield(principal,rate,termDays)}));
+}
+
+export function savingsPlanCsv(rows:ReturnType<typeof monthlySavingsRows>){
+  const accounts=[...new Map(rows.flatMap(row=>row.deposits.map(deposit=>[deposit.id,deposit.name] as const)))];
+  const cell=(value:string|number)=>'"'+String(typeof value==='string'&&/^[=+@\-]/.test(value)?"'"+value:value).replaceAll('"','""')+'"';
+  const amount=(value:number)=>(value/100).toFixed(2);
+  const header=['Месяц','Начальный капитал, ₸','Доход, ₸','Расход, ₸','Продажи, ₸','Проценты, ₸','Госпремия, ₸','Ликвидный остаток, ₸','Разрыв по взносу и подушке, ₸','ОП','Итоговый капитал, ₸',...accounts.map(([,name])=>name+' · пополнение, ₸')];
+  return '\ufeff'+[header,...rows.map(row=>[row.period,...[row.opening,row.income,row.expenses,row.sale,row.interest,row.bonus,row.liquid,row.deficit].map(amount),row.op.toFixed(4),amount(row.capital),
+    ...accounts.map(([id])=>amount(row.deposits.find(deposit=>deposit.id===id)?.amount??0))])].map(row=>row.map(cell).join(',')).join('\r\n');
 }

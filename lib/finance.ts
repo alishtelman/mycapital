@@ -1,4 +1,4 @@
-export type Account = {id:string; name:string; kind:'cash'|'otbasy'|'bcc'|'reserve'|'market'; owner:string; opening:number; rate:number; basis:number; maturity:string; contract:number; futureContract:number; score:number; interest:number; eligible:number; awarded:number; fee:number; earlyRate:number; opened:string; rollover:boolean; balanceDate?:string; liquidity?:'liquid'|'term'; nominal?:number; termMonths?:number; goalIncluded?:boolean; goalShare?:number; goalPurpose?:'down'|'cushion'};
+export type Account = {id:string; name:string; kind:'cash'|'otbasy'|'bcc'|'reserve'|'market'; owner:string; opening:number; rate:number; basis:number; maturity:string; contract:number; futureContract:number; score:number; interest:number; eligible:number; awarded:number; fee:number; earlyRate:number; opened:string; rollover:boolean; balanceDate?:string; scoreDate?:string; scoreContract?:number; contractScore?:number; contractMonths?:number; tariff?:string; effectiveRate?:number; liquidity?:'liquid'|'term'; nominal?:number; termMonths?:number; goalIncluded?:boolean; goalShare?:number; goalPurpose?:'down'|'cushion'};
 export type Entry = {id:string; date:string; name:string; kind:'income'|'expense'|'transfer'|'sale'|'valuation'; amount:number; from:string; to:string; category:string; event:string; reservation:string; sold:number; plannedSale?:string; budgetMonth?:string; openingBalanceIncluded?:boolean; reducePayment?:boolean; finalPayment?:boolean; reserveUses?:{id:string;amount:number}[]; comment?:string};
 export type Event = {id:string; name:string; date:string; kind:'income'|'expense'|'saving'|'notice'; amount:number; status:'planned'|'partial'|'received'|'settled_before_tracking'|'moved'|'canceled'; rule:string; comment:string; deadline?:string; payment?:Payment};
 export type Payment = {category?:string; minimum?:number; maximum?:number; account?:string; priority?:number; partial?:boolean; early?:boolean; automatic?:boolean; reminders?:number[]; comment?:string; grace?:number; discount?:number};
@@ -45,6 +45,9 @@ export function otbasyYield(principal:number,rate:number,from:string,to:string){
   return Math.round(principal*rate*otbasyDays(from,to)/36000);
 }
 export const score = (interest:number,contract:number) => contract>0 ? interest*1000/contract : 0;
+export const openingOpInterest = (account:Account) => account.scoreDate
+  ? Math.round(account.score*(account.scoreContract||account.contract)/1000)
+  : account.interest||Math.round(account.score*account.contract/1000);
 export const bonus = (eligible:number,mrp:number,previouslyRewarded=0) => Math.round(Math.min(Math.max(0,eligible-previouslyRewarded),mrp*200)*0.2);
 export const downPayment = (goal:Goal) => Math.round(goal.price*Math.max(goal.down,goal.intermediate?50:0)/100);
 export const loanScore = (goal:Goal) => Math.max(goal.score,goal.intermediate?5:0);
@@ -364,7 +367,7 @@ export function allocation(d:Data,date:string,choice?:Scenario,period=first(date
       const accounts=d.accounts.filter(a=>a.kind==='otbasy'&&goalShare(a)>0&&goalPurpose(a)==='down');
       const horizon=otbasyDays(date,goal.date);
       const contract=Math.max(...accounts.map(a=>a.futureContract||a.contract),0);
-      const base=sum(accounts.map(a=>(a.interest||a.score*a.contract/1000)+otbasyYield(balance(a,d.transactions),a.rate,date,goal.date)));
+      const base=sum(accounts.map(a=>openingOpInterest(a)+otbasyYield(balance(a,d.transactions),a.rate,date,goal.date)));
       let needed=Math.max(0,contract*(goal.score+goal.buffer)/1000-base);
       const awards=governmentAwards(d);
       for(const a of [...accounts].sort((a,b)=>b.rate-a.rate)){
@@ -430,14 +433,14 @@ export function nextBccMaturity(account:Account,date:string){
   return maturity;
 }
 
-export type SavingsPolicy={conditionalBonus?:boolean; excludeSales?:boolean; monthlyExtra?:number; endDate?:string};
+export type SavingsPolicy={conditionalBonus?:boolean; excludeSales?:boolean; monthlyExtra?:number; fixedOtbasy?:number; allOtbasy?:boolean; endDate?:string};
 
 export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:SavingsPolicy){
   const accounts=d.accounts.filter(a=>a.kind==='otbasy'&&goalShare(a)>0&&goalPurpose(a)==='down');
   const contract=Math.max(0,...accounts.map(a=>a.futureContract||a.contract));
   let otbasy=sum(accounts.map(a=>goalValue(a,d.transactions)));
   // The bank's actual score is tied to the contract, independent of the amount earmarked in MyCapital.
-  let interest=sum(accounts.map(a=>a.interest||a.score*a.contract/1000));
+  let interest=sum(accounts.map(openingOpInterest));
   const cushionAccounts=d.accounts.filter(a=>goalPurpose(a)==='cushion'&&(policy?['cash','reserve'].includes(a.kind)||a.kind==='bcc'&&a.liquidity==='liquid':a.kind==='cash'||availableForGoal(a,goal.date)));
   let reserves=sum(cushionAccounts.map(a=>goalValue(a,d.transactions)));
   const bccAccounts=d.accounts.filter(a=>a.kind==='bcc'&&goalShare(a)>0&&goalPurpose(a)==='down')
@@ -574,7 +577,9 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
       deposits.push(policy?{date,account:account.id,amount,reason}:{date,account:account.id,amount});
       return amount;
     };
-    const planningDate=policy&&until>addDays(goal.date,1)?goal.latest:goal.date;
+    const planningDate=policy&&until>addDays(goal.date,1)
+      ? until<=addDays(goal.latest,1)?goal.latest:month(boundary,3)
+      : goal.date;
     const eligibleBcc=bccAccounts.filter(a=>availableForGoal(a,planningDate)&&(!policy||
       (a.liquidity!=='term'||a.maturity>=until)));
     const bestBcc=eligibleBcc.filter(a=>(a.nominal??a.rate)>Math.max(0,...accounts.map(a=>a.rate)))
@@ -592,7 +597,7 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
         const items=acceptedFor(account);
         applyProjectedPlan(items,credit(account,sum(items.map(pendingPlanAmount)),'Ранее принятое распределение'));
       }
-      if(policy&&until<=addDays(planningDate,1)){
+      if(policy&&!reached&&until<=addDays(planningDate,1)){
         const before=available;
         for(const award of awards.filter(a=>a.eligibilityConfirmed&&!a.actual&&a.date>boundary&&a.date<=planningDate&&String(a.year)===date.slice(0,4))
           .sort((a,b)=>a.date.localeCompare(b.date)||b.eligible-a.eligible)){
@@ -611,7 +616,10 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
         const time=otbasyDays(until,planningDate);
         const cap=time&&otRate?Math.ceil(gap*36000/(time*otRate)):0;
         const share=Math.max(0,Math.round(before*(s?.otbasyShare??0)/100)-(before-available));
-        if(otChoice)credit(otChoice,Math.min(share,cap),'Ранний взнос для ОП с запасом');
+        const assigned=sum(deposits.filter(row=>first(row.date)===period&&accounts.some(account=>account.id===row.account)).map(row=>row.amount));
+        const otAllocation=policy.allOtbasy?available:policy.fixedOtbasy!==undefined
+          ? Math.max(0,policy.fixedOtbasy-assigned) : Math.min(share,cap);
+        if(otChoice)credit(otChoice,otAllocation,'Пополнение Отбасы из доступного остатка');
         if(bestBcc)credit(bestBcc,available,'Выше доходность, средства доступны к сроку сделки');
       }else if(!policy){
         const projected=sum(accounts.map(a=>otbasyYield(otBalances.get(a.id)??0,a.rate*rateFactor,until,goal.date)));
@@ -708,7 +716,7 @@ export function optimizeSavings(d:Data,goal:Goal,date:string,scenario?:Scenario)
   const candidates=new Map<number,ReturnType<typeof run>>();
   function run(share:number){
     const model={...basis,otbasyShare:share};
-    const estimate=forecast(d,goal,date,model,{});
+    const estimate=forecast(d,goal,date,model,share===100?{allOtbasy:true}:{});
     const end=estimate.deadline;
     const through=estimate.rows.filter(row=>row.date<=goal.date);
     const liquidity=Math.max(0,-Math.min(0,...through.map(row=>row.cashFloor)));
@@ -717,7 +725,7 @@ export function optimizeSavings(d:Data,goal:Goal,date:string,scenario?:Scenario)
     const contribution=sum(estimate.deposits.filter(row=>otbasy.has(row.account)&&row.date<=goal.date).map(row=>row.amount));
     return {share,model,estimate,end,coverage,contribution,liquidity,opGap};
   }
-  const shares=[...new Set([0,10,20,35,50,65,80,90,Math.min(90,Math.max(0,Math.round(basis.otbasyShare)))])].sort((a,b)=>a-b);
+  const shares=[...new Set([0,10,20,35,50,65,80,90,100,Math.min(90,Math.max(0,Math.round(basis.otbasyShare)))])].sort((a,b)=>a-b);
   for(const share of shares)candidates.set(share,run(share));
   const firstCovered=shares.findIndex(share=>candidates.get(share)?.coverage);
   if(firstCovered>0){
@@ -731,9 +739,10 @@ export function optimizeSavings(d:Data,goal:Goal,date:string,scenario?:Scenario)
   }
   const ranked=[...candidates.values()].sort((a,b)=>{
     if(a.coverage!==b.coverage)return Number(b.coverage)-Number(a.coverage);
-    if(a.coverage)return a.contribution-b.contribution||(b.end?.capital??0)-(a.end?.capital??0)||a.share-b.share;
-    return a.liquidity-b.liquidity||(a.end?.deficit??Infinity)-(b.end?.deficit??Infinity)||
-      a.opGap-b.opGap||a.contribution-b.contribution;
+    if(a.coverage)return (b.end?.capital??0)-(a.end?.capital??0)||a.contribution-b.contribution||a.share-b.share;
+    return a.liquidity-b.liquidity||
+      (a.estimate.reached||'9999').localeCompare(b.estimate.reached||'9999')||
+      (a.end?.deficit??Infinity)-(b.end?.deficit??Infinity)||a.opGap-b.opGap||a.contribution-b.contribution;
   });
   return {...ranked[0],candidates:[...candidates.values()].sort((a,b)=>a.share-b.share)};
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {downPayment,empty,forecast,loanScore,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
-import {monthlySavingsRows,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
+import {compareSavingsStrategies,monthlySavingsRows,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
 
 const tenge=(value:number)=>value*100;
 const today='2026-12-01';
@@ -43,7 +43,7 @@ test('подбор сравнивает варианты и оставляет �
   assert.equal(plan.liquidity,0);
   assert.ok(plan.estimate.deposits.some(row=>row.account==='bcc'&&row.amount>0));
   assert.ok(plan.estimate.deposits.some(row=>row.account==='ot'&&row.amount>0));
-  assert.ok(plan.candidates.filter(row=>row.coverage).every(row=>plan.contribution<=row.contribution));
+  assert.ok(plan.candidates.filter(row=>row.coverage).every(row=>plan.end!.capital>=row.end!.capital));
   const rows=monthlySavingsRows(d,plan,goal.latest);
   assert.equal(rows[0].opening,tenge(4_500_000));
   assert.equal(rows[0].income,tenge(1_750_000));
@@ -147,4 +147,57 @@ test('принятое пополнение после досрочного за
   ]}];
   const result=forecast(d,goal,'2026-11-28',scenario,{});
   assert.deepEqual(result.deposits.filter(row=>row.account==='priority').map(row=>[row.date,row.amount]),[['2026-12-01',tenge(100_000)]]);
+});
+
+
+test('сверенный ОП служит базой, а смена договорной суммы сохраняет вознаграждение',()=>{
+  const d=empty();
+  const deposit=account('ot','otbasy',900_000,{score:0.75,scoreDate:today,scoreContract:tenge(20_000_000),
+    contract:tenge(18_000_000),futureContract:tenge(15_000_000),interest:tenge(16_000)});
+  d.accounts=[deposit];
+  assert.equal(forecast(d,goal,today,scenario,{}).rows[0].op,1);
+  assert.equal(forecast({...d,accounts:[{...deposit,score:0}]},goal,today,scenario,{}).rows[0].op,0);
+});
+
+test('срочный вклад после окончания остаётся капиталом и прекращает начислять проценты',()=>{
+  const d=empty();
+  d.accounts=[account('bcc','bcc',500_000,{nominal:12,rate:20,liquidity:'term',maturity:'2026-12-31'})];
+  const [before,after]=forecast(d,goal,today,scenario,{}).rows;
+  const expected=tenge(500_000)+Math.round(tenge(500_000)*0.12*30/365);
+  assert.equal(before.availableBcc,expected);
+  assert.equal(before.capital,expected);
+  assert.equal(after.capital,expected);
+});
+
+test('независимая модель начисления на начальный остаток воспроизводит ручной расчёт',()=>{
+  let principal=12_000_000;
+  let accrued=120_000;
+  const values=[4_800_000,1_200_000,0].map(contribution=>{
+    accrued+=principal*0.02/12;
+    principal+=contribution;
+    return accrued*1000/2_400_000_000;
+  });
+  assert.deepEqual(values.map(value=>value.toFixed(4)),['0.0583','0.0700','0.0825']);
+});
+
+test('сравнение гипотетических продаж не меняет пользовательские настройки',()=>{
+  const data=fixture();
+  data.accounts.push(account('gold','market',800_000,{goalIncluded:true,fee:2.5}));
+  const optimized=optimizeSavings(data,goal,today,scenario);
+  const strategies=compareSavingsStrategies(data,goal,today,optimized);
+  assert.equal(strategies.length,7);
+  assert.equal(strategies.find(row=>row.id==='early')?.estimate.rows.find(row=>row.date==='2027-01-31')?.saleIncome,tenge(780_000));
+  assert.equal(strategies.find(row=>row.id==='partial')?.estimate.rows.find(row=>row.date==='2027-03-31')?.saleIncome,tenge(390_000));
+  assert.equal(data.settings.plannedSales,undefined);
+  assert.equal(strategies.find(row=>row.id==='dynamic')?.estimate,optimized.estimate);
+});
+
+test('CSV раскрывает разрыв и защищает название счёта от исполнения как формулы',()=>{
+  const data=fixture();
+  data.accounts[1].name='=2+2';
+  const rows=monthlySavingsRows(data,optimizeSavings(data,goal,today,scenario),goal.date);
+  const csv=savingsPlanCsv(rows);
+  assert.match(csv,/Разрыв по взносу и подушке/);
+  assert.ok(csv.includes('"\'=2+2 · пополнение, ₸"'));
+  assert.equal(csv.split('\r\n').length,rows.length+1);
 });

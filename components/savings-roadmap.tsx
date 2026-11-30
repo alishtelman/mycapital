@@ -1,14 +1,35 @@
 'use client';
 
-import {useMemo} from 'react';
-import {loanScore,money,type Data,type Goal} from '../lib/finance';
-import {monthlySavingsRows,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
+import {useMemo,useState} from 'react';
+import {balance,loanScore,money,month,nextBccMaturity,type Data,type Goal} from '../lib/finance';
+import {compareSavingsContracts,compareSavingsStrategies,monthlySavingsRows,renewalEstimates,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
 import {dayLabel,shortDate} from './dashboard';
+import {Button} from './ui/button';
 import {Amount,Blank,Disclosure,FinancialRow,SectionHeading,Status} from './ui/finance';
 
 export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;goal:Goal;day:string;optimized:SavingsOptimization;
   updateTask:(id:string,name:string,date:string,done:boolean)=>void}){
   const rows=useMemo(()=>monthlySavingsRows(data,optimized,[goal.latest,optimized.estimate.reached].sort().at(-1)!),[data,optimized,goal.latest]);
+  const [showStrategies,setShowStrategies]=useState(false);
+  const strategies=useMemo(()=>showStrategies?compareSavingsStrategies(data,goal,day,optimized):[],
+    [data,day,goal,optimized,showStrategies]);
+  const contracts=useMemo(()=>showStrategies?compareSavingsContracts(data,goal,day,optimized.model):[],
+    [data,day,goal,optimized.model,showStrategies]);
+  const renewals=data.accounts.filter(account=>account.kind==='bcc'&&account.liquidity==='term'&&account.maturity>=day&&account.termMonths)
+    .map(account=>{
+      const from=nextBccMaturity(account,day);
+      const principal=balance(account,data.transactions);
+      const nominal=account.nominal||0;
+      return {account,from,principal,options:nominal>2?renewalEstimates(principal,from,month(from,account.termMonths!),[nominal-2,nominal,nominal+2]):[]};
+    });
+  const dateLabel=(date:string|undefined)=>date?shortDate(date)+' '+date.slice(0,4):'—';
+  const benchmarkInterest=Math.max(0,...strategies.map(({estimate})=>estimate.deadline?.interest??0));
+  function exportPlan(){
+    const url=URL.createObjectURL(new Blob([savingsPlanCsv(rows)],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a');
+    link.href=url;link.download='tenge-forecast.csv';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
   const tasks=useMemo(()=>savingsActions(data,goal,day,optimized),[data,goal,day,optimized]);
   const gaps=useMemo(()=>savingsCorrections(data,goal,day,optimized),[data,goal,day,optimized]);
   const sensitivity=useMemo(()=>savingsSensitivity(data,goal,day,optimized.model),[data,goal,day,optimized.model]);
@@ -34,10 +55,42 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
       {sensitivity.withoutSales&&<p>Без плановых продаж дефицит к желаемой дате {money(sensitivity.withoutSales.deficit)}.</p>}
       {!!sensitivity.verifiedBonus?.bonus&&sensitivity.verifiedBonus.bonus!>(optimized.end?.bonus??0)&&<p>Если премии с проверенными условиями будут зачислены, в сценарии они составят до {money(sensitivity.verifiedBonus.bonus)}. Банк подтвердит сумму отдельно.</p>}
     </Disclosure>}
-    <Disclosure summary="Сравнить варианты распределения"><p>Доля ограничивает ранние пополнения для ОП. Ваши назначения и пополнения под проверенную базу премии рассчитываются отдельно.</p>
-      {optimized.candidates.map(candidate=><FinancialRow key={candidate.share} name={'До '+candidate.share+'% в Отбасы'+(candidate.share===optimized.share?' · выбран':'')}
-        detail={candidate.coverage?'Выполняет условия':`Разрыв ОП ${candidate.opGap.toFixed(2)} · кассовый разрыв ${money(candidate.liquidity)}`}
-        value={candidate.end?money(candidate.end.deficit):'—'}/>)}
+    <Disclosure summary="Сравнить стратегии накоплений">
+      <p>Варианты продажи используют текущую оценку за вычетом указанной комиссии. Это сравнение не создаёт операций и не меняет ваш план.</p>
+      {!showStrategies&&<Button variant="outline" onClick={()=>setShowStrategies(true)}>Рассчитать стратегии</Button>}
+      {strategies.map(({id,name,estimate})=>{
+        const at=estimate.deadline;
+        return <Disclosure key={id} summary={<>{name} · {dateLabel(estimate.reached)}</>}>
+          <dl>
+            <dt>ОП к желаемой / альтернативной дате</dt><dd>{at?.op.toFixed(2)??'—'} / {estimate.latest?.op.toFixed(2)??'—'}</dd>
+            <dt>Достижение минимального ОП</dt><dd>{dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal))?.date)}</dd>
+            <dt>Достижение ОП с запасом</dt><dd>{dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal)+goal.buffer)?.date)}</dd>
+            <dt>Готовность взноса</dt><dd>{dateLabel(estimate.rows.find(row=>row.availableDown>=row.target-goal.reserve&&row.cashFloor>=0)?.date)}</dd>
+            <dt>Готовность подушки</dt><dd>{dateLabel(estimate.rows.find(row=>row.reserves>=goal.reserve)?.date)}</dd>
+            <dt>Накопления к желаемой дате</dt><dd>{at?money(at.savings):'—'}</dd>
+            <dt>Проценты к желаемой дате</dt><dd>{at?money(at.interest):'—'}</dd>
+            <dt>Разница с максимальными процентами среди стратегий</dt><dd>{at?money(benchmarkInterest-at.interest):'—'}</dd>
+            <dt>Госпремии к желаемой дате</dt><dd>{at?money(at.bonus):'—'}</dd>
+          </dl>
+        </Disclosure>;
+      })}
+      {contracts.length>0&&<Disclosure summary="Сравнить договорные суммы">
+        <p>Изменение договора моделируется с начала прогноза. Условия и ставку займа после изменения подтвердит банк.</p>
+        {contracts.map(({id,price,contract,estimate})=><FinancialRow key={id} name={`Объект ${money(price)} · договор ${money(contract)}`}
+          detail={`ОП ${loanScore(goal)}: ${dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal))?.date)} · ОП с запасом: ${dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal)+goal.buffer)?.date)}`}
+          value={dateLabel(estimate.reached)}/>)}
+      </Disclosure>}
+    </Disclosure>
+    {renewals.length>0&&<Disclosure summary="Оценить переоткрытие срочного вклада">
+      <p>Это оценки процентов на текущий остаток при трёх номинальных ставках. Фактическую ставку и доступность денег к сделке проверьте перед переоткрытием.</p>
+      {renewals.map(({account,from,principal,options})=><div key={account.id}>
+        <p>{account.name} · {dateLabel(from)} · {money(principal)}</p>
+        {options.map(option=><FinancialRow key={option.rate} name={option.rate.toLocaleString('ru-KZ')+'% годовых'} value={money(option.interest)}/>)}
+      </div>)}
+    </Disclosure>}
+    <Disclosure summary="Как рассчитан прогноз?">
+      <p>В помесячной таблице показаны исходный капитал, движения, остаток и условия готовности. Процентные ставки будущих вкладов и семейный ОП требуют подтверждения.</p>
+      {rows.length>0&&<Button variant="outline" onClick={exportPlan}>Скачать прогноз CSV</Button>}
     </Disclosure>
     {!rows.length&&<Blank>В выбранном периоде нет будущих расчётных месяцев.</Blank>}
     {rows.map((row,index)=><Disclosure key={row.period} open={index===0||undefined} summary={<>{dayLabel(row.period)} · <Amount value={row.savings}/></>}>
@@ -48,6 +101,8 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
         {row.sale>0&&<><dt>Продажа активов · план</dt><dd><Amount value={row.sale}/></dd></>}
         <dt>Ожидаемые проценты</dt><dd><Amount value={row.interest}/></dd>
         {row.bonus>0&&<><dt>Госпремия по данным банка</dt><dd><Amount value={row.bonus}/></dd></>}
+        <dt>Доступный остаток</dt><dd><Amount value={row.liquid}/></dd>
+        <dt>Нехватка взноса и подушки</dt><dd><Amount value={row.deficit}/></dd>
         <dt>Прогноз ОП</dt><dd>{row.op.toFixed(2)}</dd>
         <dt>Итоговые накопления к цели</dt><dd><Amount value={row.savings}/></dd>
         <dt>Итоговый капитал с активами</dt><dd><Amount value={row.capital}/></dd>

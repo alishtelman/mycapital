@@ -7,7 +7,7 @@ import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bell,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Coins,History,House,LayoutGrid,LogOut,Menu,Moon,Plus,Settings,ShieldCheck,ShoppingBag,Sparkles,Sun,Target,Wallet} from 'lucide-react';
 import demo from '../lib/demo.json';
-import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,marketBasis,money,month,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule} from '../lib/finance';
+import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule} from '../lib/finance';
 import {closedPeriodAvailability,closePaidExpense,detachExpense,monthlyReport,paymentState,reminders,trimPaymentReserves,withPaymentReserves} from '../lib/cashflow';
 import {MonthReport,Notifications,PurchaseCheck} from './cashflow';
 import {datedHistory} from '../lib/analytics-view';
@@ -213,6 +213,11 @@ export function Workspace(){
     const form=editor(entity,data,existing);
     M({title:titles[entity],...form,submit:v=>{
       const previous=data[entity] as unknown as Record<string,Value>[];
+      const account=entity==='accounts'?data.accounts.find(row=>row.id===v.id):undefined;
+      if(v.kind==='otbasy'&&v.scoreDate){
+        const sameSnapshot=account?.scoreDate===v.scoreDate&&account?.score===v.score;
+        v.scoreContract=sameSnapshot?(account.scoreContract||account.contract):Number(v.contract);
+      }
       const next={...data,[entity]:[...previous.filter(r=>r.id!==v.id),v]};
       if(entity==='bonuses'&&next.bonuses.filter(b=>b.account===v.account&&b.year===v.year).length>1){N('Для счёта уже существует запись за этот год.');return;}
       void persist(next).then(ok=>{if(ok)M(null);});
@@ -1064,7 +1069,7 @@ export function Workspace(){
           <div className="account-list">{data.accounts.map(a=>{
             const amount=balance(a,data.transactions), Icon=kinds[a.kind];
             const basis=marketBasis(a,data.transactions);
-            const interest=a.interest||Math.round(a.score*a.contract/1000);
+            const interest=openingOpInterest(a);
             const future=a.futureContract||a.contract;
             const mrp=data.settings.mrp[day.slice(0,4)]??0;
             const cashYield=bccYield(a,amount,91);
@@ -1084,7 +1089,7 @@ export function Workspace(){
               <p>{a.owner||'Владелец не указан'}</p>
               {a.kind==='market'&&<dl><dt>Сумма вложений</dt><dd>{a.basis?money(basis):'Укажите'}</dd><dt>Прибыль / убыток</dt><dd>{a.basis?money(amount-basis):'—'}</dd><dt>Оценка чистой продажи</dt><dd>{money(Math.round(amount*(1-a.fee/100)))}</dd></dl>}
               {a.kind==='bcc'&&<dl><dt>ГЭСВ</dt><dd>{a.rate}%</dd><dt>Номинальная ставка</dt><dd>{a.nominal?a.nominal+'%':'Укажите'}</dd><dt>Срок и продление</dt><dd>{a.termMonths?a.termMonths+' мес.':'Срок не указан'} · {a.rollover?'авто':'вручную'}</dd><dt>Окончание</dt><dd>{shortDate(a.maturity)}</dd>{!a.maturity&&a.liquidity!=='liquid'&&<><dt>Доступность для плана</dt><dd>Укажите дату окончания или возможность снятия</dd></>}<dt>Доход за 3 / 6 / 12 мес.</dt><dd>{[cashYield,bccYield(a,amount,182),bccYield(a,amount,365)].map(money).join(' / ')}</dd><dt>Потеря при раннем закрытии, оценка</dt><dd>{a.opened?money(Math.max(0,bccYield(a,amount,days(a.opened,day))-depositYield(amount,a.earlyRate,days(a.opened,day)))):'Укажите дату открытия'}</dd></dl>}
-              {a.kind==='otbasy'&&<dl><dt>Фактический / расчётный ОП</dt><dd>{a.score.toFixed(2)} / {score(interest,a.contract).toFixed(2)}</dd><dt>После изменения договора</dt><dd>{score(interest,future).toFixed(2)}</dd><dt>Прогноз ОП к цели</dt><dd>{score(interest+otbasyYield(amount,a.rate,day,goal?.date??day),future).toFixed(2)}</dd><dt>Вознаграждение до цели</dt><dd>{goal?money(Math.max(0,Math.round(goal.score*future/1000-interest))):'—'}</dd>{goal&&future>0&&<><dt>Вознаграждение до ОП {goal.laterScore}</dt><dd>{money(Math.max(0,Math.round(goal.laterScore*future/1000-interest)))}</dd>
+              {a.kind==='otbasy'&&<dl><dt>Фактический / расчётный ОП</dt><dd>{a.score.toFixed(4)} / {score(interest,a.contract).toFixed(4)}</dd>{a.contractScore!==undefined&&a.contractScore>0&&<><dt>Целевой ОП по договору</dt><dd>{a.contractScore}</dd></>}<dt>После изменения договора</dt><dd>{score(interest,future).toFixed(2)}</dd><dt>Прогноз ОП к цели</dt><dd>{score(interest+otbasyYield(amount,a.rate,day,goal?.date??day),future).toFixed(2)}</dd><dt>Вознаграждение до цели</dt><dd>{goal?money(Math.max(0,Math.round(goal.score*future/1000-interest))):'—'}</dd>{goal&&future>0&&<><dt>Вознаграждение до ОП {goal.laterScore}</dt><dd>{money(Math.max(0,Math.round(goal.laterScore*future/1000-interest)))}</dd>
                 <dt>Дней до целевого ОП на текущем балансе</dt><dd>{amount&&a.rate?Math.ceil(Math.max(0,goal.score*future/1000-interest)*36000/(amount*a.rate)):'—'}</dd></>}
                 <dt>Остаток годового лимита</dt><dd>{mrp?money(Math.max(0,mrp*200-Math.max(0,a.eligible-a.awarded))):'Укажите МРП'}</dd><dt>Ожидаемая госпремия</dt><dd>{mrp?money(bonus(a.eligible,mrp,a.awarded)):'—'}</dd></dl>}
               {a.kind==='market'&&<div className="quick"><Button variant="outline" onClick={()=>planSale(a)}>Запланировать продажу</Button>
