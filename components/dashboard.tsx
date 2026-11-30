@@ -1,10 +1,18 @@
 'use client';
-import {Amount,Disclosure,FinancialRow,PaymentRow,Progress,SectionHeading} from './ui/finance';
+import {Amount,Disclosure,FinancialRow,PaymentRow,SectionHeading} from './ui/finance';
 import {Activity,ArrowDownLeft,ArrowLeftRight,ArrowUpRight,ChevronLeft,ChevronRight,Landmark,ShieldCheck,ShoppingBag,Wallet} from 'lucide-react';
 import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,livingReserve,money,month,remainingEvent,sum,type Data,type Event} from '../lib/finance';
 import {safeEnvelopeSpending} from '../lib/envelopes';
 import {nextMonthPlan} from '../lib/month-plan';
 import {Button} from './ui/button';
+import {MoneyRing,type MoneySlice} from './ui/money-ring';
+
+const chartColors=['#35b68e','#63a3e9','#e3ae56','#a58ce1','#dc8bb5'];
+const chartRemainder='var(--money-chart-remainder)';
+const capitalKinds=[
+  ['cash','Деньги на счетах'],['otbasy','Отбасы'],['bcc','Депозиты БЦК'],
+  ['market','Золото и инвестиции'],['reserve','Подушка'],
+] as const;
 export const shortDate=(date:string)=>date?new Date(date+'T12:00:00+05:00').toLocaleDateString('ru-KZ',{day:'numeric',month:'long',timeZone:'Asia/Almaty'}):'Дата не задана';
 export const dayLabel=(date:string)=>date?new Date(date+'T12:00:00+05:00').toLocaleDateString('ru-KZ',{month:'short',year:'numeric',timeZone:'Asia/Almaty'}):'—';
 export const kinds={cash:Wallet,reserve:ShieldCheck,otbasy:Landmark,bcc:Landmark,market:Activity};
@@ -27,6 +35,17 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
   const holdings=goal?goalHoldings(d,goal):null;
   const target=goal?downPayment(goal)+goal.reserve:0;
   const goalPercent=target>0?Math.max(0,Math.min(100,(holdings?.total??0)/target*100)):0;
+  const capitalSlices=capitalKinds.map(([kind,label],index)=>({
+    id:kind,label,color:chartColors[index],
+    value:sum(d.accounts.filter(account=>account.kind===kind).map(account=>balance(account,d.transactions))),
+  }));
+  const cashBalance=capitalSlices[0].value;
+  const safeSlices:MoneySlice[]=[{id:'safe',label:'Можно потратить',value:safe,color:chartColors[1]}];
+  if(cashBalance>safe)safeSlices.push({id:'other',label:'Остальные деньги на счетах',value:cashBalance-safe,color:chartRemainder});
+  const goalSlices=[
+    {id:'saved',label:'Собрано',value:holdings?.total??0,color:chartColors[0]},
+    {id:'left',label:'Осталось накопить',value:Math.max(0,target-(holdings?.total??0)),color:chartRemainder},
+  ];
   const upcoming=calendar(d,month(date,-1),addDays(date,30)).filter(e=>e.kind==='expense'&&remainingEvent(e,d.transactions)>0)
     .sort((a,b)=>dueDate(a).localeCompare(dueDate(b)));
   const nextPlan=nextMonthPlan(d,date,prediction);
@@ -39,10 +58,19 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
   ].filter(item=>item!==null).slice(0,3);
   return <>
     <SectionHeading page title="Главная" description={dayLabel(date)}/>
-    <section className="card capital-summary home-balance">
-      <div><h2>Общий капитал</h2><Amount className="large" value={sum(d.accounts.map(a=>balance(a,d.transactions)))}/></div>
-      <div><h2>Безопасно на жизнь</h2><Amount className="safe-amount" value={safe}/><p>{spending.income?'До '+shortDate(spending.end):'До конца расчётного периода'}</p></div>
-    </section>
+    <div className="split home-insights">
+      <section className="card capital-summary home-money-card">
+        <SectionHeading title="Общий капитал"/>
+        <Amount className="large" value={sum(capitalSlices.map(slice=>slice.value))}/>
+        {capitalSlices.some(slice=>slice.value!==0)&&<MoneyRing label="Состав капитала" slices={capitalSlices.filter(slice=>slice.value!==0)}/>}
+      </section>
+      <section className="card home-money-card">
+        <SectionHeading title="Безопасно на жизнь"/>
+        <Amount className="large" value={safe}/>
+        <p>{spending.income?'До '+shortDate(spending.end):'До конца расчётного периода'}</p>
+        {cashBalance>=safe&&cashBalance>0&&<MoneyRing label="Безопасная сумма в деньгах на счетах" slices={safeSlices}/>}
+      </section>
+    </div>
     <div className="home-quick" aria-label="Быстрые действия">
       <Button onClick={expense}><ArrowUpRight size={18}/>Расход</Button>
       <Button variant="outline" onClick={()=>income()}><ArrowDownLeft size={18}/>Доход</Button>
@@ -50,6 +78,21 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
       <Button variant="outline" onClick={purchase}><ShoppingBag size={18}/>Покупка</Button>
       <Button variant="ghost" onClick={updateBalance}>Сверить остаток</Button>
     </div>
+    {(target>0||deposits.length>0)&&<div className="split home-insights">
+      {target>0&&<section className="card">
+        <SectionHeading title="Моя квартира" action={<Button variant="ghost" onClick={()=>go('goals')}>Открыть цель</Button>}/>
+        <p>Цель <Amount value={target}/>{prediction?.reached?' · прогноз '+dayLabel(prediction.reached):''}</p>
+        <MoneyRing label="Прогресс к покупке квартиры" slices={goalSlices}
+          center={goalPercent.toLocaleString('ru-KZ',{maximumFractionDigits:1})+'%'}/>
+      </section>}
+      {deposits.length>0&&<section className="card">
+        <SectionHeading title="План накоплений" description={dayLabel(nextPlan.period)}/>
+        <p>Осталось пополнить <Amount value={depositTotal}/></p>
+        <MoneyRing label="Оставшийся план пополнений" slices={deposits.map((deposit,index)=>({
+          id:deposit.id,label:deposit.name,value:deposit.amount,color:chartColors[index%chartColors.length],
+        }))}/>
+      </section>}
+    </div>}
     {upcoming.length>0&&<section className="card">
       <SectionHeading title="Ближайшие платежи" action={<Button variant="ghost" onClick={()=>go('calendar')}>Все платежи</Button>}/>
       {upcoming.slice(0,3).map(e=><PaymentRow key={e.id} name={e.name}
@@ -59,36 +102,6 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
     {!!advice.length&&<section className="card"><SectionHeading title="Что сделать дальше"/>
       {advice.map(item=><FinancialRow key={item.name} name={item.name} onClick={item.action}/>)}
     </section>}
-    {(target>0||deposits.length>0)&&<div className="split home-insights">
-      {target>0&&<section className="card">
-        <SectionHeading title="Моя квартира" action={<Button variant="ghost" onClick={()=>go('goals')}>Открыть цель</Button>}/>
-        <div className="home-goal-chart">
-          <div className="home-goal-ring" role="img" aria-label={`Собрано ${goalPercent.toFixed(1).replace('.',',')}% от цели`}>
-            <svg viewBox="0 0 100 100" aria-hidden="true">
-              <circle className="home-goal-ring-track" cx="50" cy="50" r="43"/>
-              {goalPercent>0&&<circle className="home-goal-ring-fill" cx="50" cy="50" r="43" pathLength="100"
-                strokeDasharray={`${goalPercent} 100`} transform="rotate(-90 50 50)"/>}
-            </svg>
-            <span aria-hidden="true">{goalPercent.toLocaleString('ru-KZ',{maximumFractionDigits:1})}%</span>
-          </div>
-          <div>
-            <Amount className="large" value={holdings?.total??0}/>
-            <p>из {money(target)}</p>
-            {prediction?.reached&&<p>Прогноз покупки · {dayLabel(prediction.reached)}</p>}
-          </div>
-        </div>
-      </section>}
-      {deposits.length>0&&<section className="card">
-        <SectionHeading title="План накоплений" description={dayLabel(nextPlan.period)}/>
-        <p className="home-savings-total">Осталось пополнить <Amount value={depositTotal}/></p>
-        <ul className="home-savings-breakdown">
-          {deposits.map(deposit=><li key={deposit.id}>
-            <div><span>{deposit.name}</span><Amount value={deposit.amount}/></div>
-            <Progress className="insight-track" label={`Доля в оставшемся плане: ${deposit.name}`} value={deposit.amount/depositTotal*100}/>
-          </li>)}
-        </ul>
-      </section>}
-    </div>}
   </>;
 }
 
