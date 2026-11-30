@@ -1,8 +1,8 @@
 import {nextMonthPlan} from '../lib/month-plan.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {downPayment,empty,forecast,loanScore,planningMonths,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
-import {settings as settingsSchema} from '../lib/schema.ts';
+import {downPayment,empty,forecast,loanScore,openingOpInterest,opInterestAt,regressedOtbasySnapshots,planningMonths,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
+import {settings as settingsSchema,dataSchema} from '../lib/schema.ts';
 
 import {applySavingsStrategy,clearSavingsPins,automaticSavings,compareSavingsStrategies,monthlySavingsRows,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity} from '../lib/savings-plan.ts';
 
@@ -42,11 +42,15 @@ test('подбор сравнивает варианты и оставляет �
   assert.ok(plan.candidates.some(row=>!row.coverage));
   assert.ok(plan.coverage,JSON.stringify({share:plan.share,opGap:plan.opGap,liquidity:plan.liquidity,deficit:plan.end?.deficit}));
   assert.ok(plan.end!.op>=loanScore(goal)+goal.buffer);
+  assert.equal(plan.estimate.reached,plan.candidates.filter(row=>row.coverage).map(row=>row.estimate.reached).sort()[0]);
   assert.equal(plan.end!.deficit,0);
   assert.equal(plan.liquidity,0);
   assert.ok(plan.estimate.deposits.some(row=>row.account==='bcc'&&row.amount>0));
   assert.ok(plan.estimate.deposits.some(row=>row.account==='ot'&&row.amount>0));
-  assert.ok(plan.candidates.filter(row=>row.coverage).every(row=>plan.end!.capital>=row.end!.capital));
+  assert.ok(plan.candidates.filter(row=>row.coverage&&row.estimate.reached===plan.estimate.reached).every(row=>{
+    const capital=(value:typeof row)=>value.estimate.rows.find(item=>item.date===value.estimate.reached)!.capital;
+    return capital(plan)>=capital(row);
+  }));
   const rows=monthlySavingsRows(d,plan,goal.latest);
   assert.equal(rows[0].opening,tenge(4_500_000));
   assert.equal(rows[0].income,tenge(1_750_000));
@@ -158,7 +162,8 @@ test('сверенный ОП служит базой, а смена догов�
   const deposit=account('ot','otbasy',900_000,{score:0.75,scoreDate:today,scoreContract:tenge(20_000_000),
     contract:tenge(18_000_000),futureContract:tenge(15_000_000),interest:tenge(16_000)});
   d.accounts=[deposit];
-  assert.equal(forecast(d,goal,today,scenario,{}).rows[0].op,1);
+  assert.equal(forecast(d,goal,today,scenario,{}).rows[0].op,15/18);
+  assert.equal(forecast(d,goal,today,scenario,{opContract:tenge(15_000_000)}).rows[0].op,1);
   assert.equal(forecast({...d,accounts:[{...deposit,score:0}]},goal,today,scenario,{}).rows[0].op,0);
 });
 
@@ -271,7 +276,7 @@ test('оптимизатор рассматривает переоткрытие
   const data=fixture();
   data.accounts[3]={...data.accounts[3],liquidity:'term',maturity:'2027-01-30',termMonths:3,nominal:16.7,rollover:false};
   const plan=optimizeSavings(data,goal,today,scenario);
-  const renewed=plan.candidates.filter(row=>row.termDecision);
+  const renewed=plan.candidates.filter(row=>row.termDecision?.renewalRate!==undefined);
   assert.ok(renewed.some(row=>row.termDecision?.renewalRate===16.7));
   assert.ok(renewed.some(row=>(row.termDecision?.topup??0)>0));
   assert.ok(renewed.every(row=>(row.estimate.rows.find(month=>month.date==='2027-02-28')?.availableBcc??0)===0));
@@ -294,4 +299,23 @@ test('план отдельно учитывает покупку и исклю�
   const projected=forecast(data,goal,today,scenario,{});
   assert.equal(projected.rows.find(row=>row.date==='2026-12-31')?.expenses,tenge(570_000));
   assert.equal(projected.rows.find(row=>row.date==='2027-01-31')?.expenses,tenge(670_000));
+});
+
+test('актуальный снимок ОП сохраняется при выборе стратегии и чтении сохранённых данных',()=>{
+  const data=fixture();
+  const current={...data.accounts[1],score:0.4,scoreDate:today,scoreContract:tenge(20_000_000),
+    contract:tenge(20_000_000),futureContract:tenge(15_000_000),interest:tenge(8_500)};
+  data.accounts[1]=current;
+  const restored=dataSchema.parse(JSON.parse(JSON.stringify(applySavingsStrategy(data,'balanced'))));
+  assert.equal(restored.accounts[1].score,0.4);
+  assert.equal(openingOpInterest(restored.accounts[1]),tenge(8_000));
+  assert.deepEqual(regressedOtbasySnapshots(restored.accounts,[{...current,scoreDate:undefined}]),[restored.accounts[1]]);
+  assert.deepEqual(regressedOtbasySnapshots(restored.accounts,[current]),[]);
+});
+
+test('пополнение после даты сверки начинает приносить вознаграждение со своей даты',()=>{
+  const deposit=account('ot','otbasy',100_000,{score:1,scoreDate:today,scoreContract:tenge(10_000_000),contract:tenge(10_000_000),rate:2});
+  const transfer={id:'move',kind:'transfer' as const,name:'Взнос',date:'2026-12-11',amount:tenge(100_000),from:'cash',to:'ot',event:'',reservation:'',category:'',sold:0};
+  const result=opInterestAt(deposit,[transfer],'2026-12-21');
+  assert.equal(result,tenge(10_000)+5_556+11_111);
 });

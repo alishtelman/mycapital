@@ -7,7 +7,7 @@ import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bell,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Coins,History,House,LayoutGrid,LogOut,Menu,Moon,Plus,Settings,ShieldCheck,ShoppingBag,Sparkles,Sun,Target,Wallet} from 'lucide-react';
 import demo from '../lib/demo.json';
-import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
+import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,regressedOtbasySnapshots,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
 import {closedPeriodAvailability,closePaidExpense,detachExpense,monthlyReport,paymentState,reminders,trimPaymentReserves,withPaymentReserves} from '../lib/cashflow';
 import {MonthReport,Notifications,PurchaseCheck} from './cashflow';
 import {datedHistory} from '../lib/analytics-view';
@@ -221,8 +221,10 @@ export function Workspace(){
     M({title:titles[entity],...form,submit:v=>{
       const previous=data[entity] as unknown as Record<string,Value>[];
       const account=entity==='accounts'?data.accounts.find(row=>row.id===v.id):undefined;
-      if(v.kind==='otbasy'&&v.scoreDate){
-        const sameSnapshot=account?.scoreDate===v.scoreDate&&account?.score===v.score;
+      if(account?.kind==='otbasy'&&account.scoreDate&&v.kind==='otbasy'&&String(v.scoreDate??'')<account.scoreDate){N('Укажите дату сверки не раньше сохранённой.');return;}
+      if(v.kind==='otbasy'){
+        const sameSnapshot=account&&String(account.scoreDate||'')===String(v.scoreDate||'')&&account.score===v.score;
+        if(Number(v.score)>0&&!v.scoreDate&&!sameSnapshot){N('Укажите дату сверки фактического ОП.');return;}
         v.scoreContract=sameSnapshot?(account.scoreContract||account.contract):Number(v.contract);
       }
       const saved=entity==='debts'?{...data.debts.find(row=>row.id===v.id),...v}:v;
@@ -886,6 +888,8 @@ export function Workspace(){
     if(file.size>3_000_000){N('Файл больше 3 МБ.');return;}
     try{
       const parsed=dataSchema.parse(JSON.parse(await file.text()));
+      const regressed=regressedOtbasySnapshots(data.accounts,parsed.accounts);
+      if(regressed.length){N('В копии устарел ОП для вкладов: '+regressed.map(a=>a.name).join(', ')+'. Обновите снимок вклада в копии перед импортом.');return;}
       if(revision>0&&!window.confirm('Заменить текущие данные содержимым файла?'))return;
       if(await persist(parsed,'Данные импортированы'))go('dashboard');
     }catch{N('Файл не соответствует формату Tenge.');}

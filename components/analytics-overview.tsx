@@ -30,7 +30,7 @@ export function AnalyticsOverview({data,day,goal,projection,scenario}:{data:Data
   const currentLoad=debtExpense(first(day));
   const nextLoad=debtExpense(nextPeriod);
   const target=goal?downPayment(goal)+goal.reserve:undefined;
-  const progress=goal?goalHoldings(data,goal).total:0;
+  const progress=goal?goalHoldings(data,{...goal,date:day}).total:0;
   const opGap=goal&&projection?.deadline?Math.max(0,loanScore(goal)+goal.buffer-projection.deadline.op):0;
   const targetDate=projection?.reached??'';
   const deadline=projection?.deadline;

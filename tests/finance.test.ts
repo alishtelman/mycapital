@@ -171,7 +171,7 @@ test('прогресс цели учитывает выделенные акти
     {...account,id:'gold',kind:'market',opening:30_000,goalIncluded:true},
     {...account,id:'shares',kind:'market',opening:10_000,goalIncluded:undefined},
   ];
-  assert.deepEqual(goalHoldings(d,goal),{otbasy:100_000,bcc:50_000,market:30_000,cushion:20_000,total:200_000,downPaymentFunds:100_000});
+  assert.deepEqual(goalHoldings(d,goal),{otbasy:100_000,bcc:50_000,market:30_000,cashForGoal:0,cushion:20_000,total:200_000,downPaymentFunds:100_000});
 });
 
 test('освобождение кошелька на жизнь сохраняет фактический расход и остаток счёта',()=>{

@@ -1,7 +1,7 @@
 import {createClient} from '@supabase/supabase-js';
 import {z} from 'zod';
 import {dataSchema} from '../../../lib/schema';
-import {availableEnvelope,balance,cash,entryMonth,livingFundingError,reserved,sum,today,uses,validateEntry} from '../../../lib/finance';
+import {availableEnvelope,balance,cash,entryMonth,livingFundingError,regressedOtbasySnapshots,reserved,sum,today,uses,validateEntry} from '../../../lib/finance';
 
 const headers={'Cache-Control':'no-store'};
 const response=(error:string,status:number)=>Response.json({error},{status,headers});
@@ -24,6 +24,14 @@ export async function PUT(request:Request){
   const {id,revision,data}=payload.data;
   const access=await db.userDb.rpc('can_access_workspace',{target:id,write_access:true});
   if(access.error||access.data!==true)return response('Недостаточно прав для записи.',403);
+  if(revision>0){
+    const current=await db.userDb.rpc('workspace',{target:id});
+    if(current.error||!current.data)return response('Не удалось проверить сохранённую сверку вкладов.',500);
+    if(current.data.revision!==revision)return response('Данные изменились в другом окне. Обновите страницу.',409);
+    const saved=dataSchema.safeParse(current.data.data);
+    if(saved.success&&regressedOtbasySnapshots(saved.data.accounts,data.accounts).length)
+      return response('Нельзя заменить актуальную сверку ОП более ранней.',422);
+  }
   if(data.accounts.some(a=>balance(a,data.transactions)<0)||cash(data)<reserved(data))return response('Средства на счетах или в резервах не сходятся.',422);
   const walletError=livingFundingError(data);
   if(walletError)return response(walletError,422);

@@ -1,7 +1,7 @@
 'use client';
 
-import {planningMonths,first,goalPurpose,loanScore,money,otbasyYield,sum,type Data,type Goal,type SavingsStrategy} from '../lib/finance';
-import {comparePlanPayoff,conditionalFamilySavings,monthlySavingsRows,savingsPlanCsv,type automaticSavings} from '../lib/savings-plan';
+import {planningMonths,first,goalPurpose,loanScore,money,sum,type Data,type Goal,type SavingsStrategy} from '../lib/finance';
+import {comparePlanPayoff,conditionalFamilySavings,earlyOtbasyNeeds,monthlySavingsRows,savingsPlanCsv,type automaticSavings} from '../lib/savings-plan';
 import {useId,useMemo,useState} from 'react';
 import {dayLabel,shortDate} from './dashboard';
 import {Button} from './ui/button';
@@ -20,19 +20,18 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
   const [showOptions,setShowOptions]=useState(false);
   const options=useMemo(()=>{
     if(!showOptions)return null;
+    const family=conditionalFamilySavings(data,planning.activeGoal,day,planning.active);
+    const familyMinimum=family&&planning.activeGoal.buffer>0
+      ?conditionalFamilySavings(data,{...planning.activeGoal,buffer:0},day,planning.active):family;
     return {
       payoff:comparePlanPayoff(data,planning.activeGoal,day,planning.active),
-      family:conditionalFamilySavings(data,planning.activeGoal,day,planning.active),
+      family,familyMinimum,
     };
   },[showOptions,data,day,planning]);
   const recommendedPayoff=options?.payoff.filter(row=>row.plan?.estimate.reached&&row.plan.liquidity===0)
     .sort((a,b)=>a.plan!.estimate.reached.localeCompare(b.plan!.estimate.reached)||(b.at?.capital??0)-(a.at?.capital??0)||a.amount-b.amount)[0];
   const deadline=planning.active.estimate.deadline;
-  const target=loanScore(planning.activeGoal)+planning.activeGoal.buffer;
-  const mainOtbasy=[...data.accounts].filter(row=>row.kind==='otbasy'&&row.goalIncluded!==false).sort((a,b)=>b.contract-a.contract)[0];
-  const otReturn=mainOtbasy&&otbasyYield(100_000_000,mainOtbasy.rate,day,goal.date);
-  const early=deadline&&deadline.op<target&&mainOtbasy&&otReturn
-    ?Math.ceil((target-deadline.op)*(mainOtbasy.futureContract||mainOtbasy.contract)*100_000_000/(1000*otReturn)):0;
+  const early=showOptions?earlyOtbasyNeeds(data,planning.activeGoal,day,planning.active):[];
   const mode=data.settings.savingsStrategy??'automatic';
   const statuses=planning.profiles.map(profile=>{
     const {estimate}=profile.plan;
@@ -58,7 +57,12 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
     {!compact&&<p>Рекомендация Tenge — <strong>{planning.recommended.name}</strong>. Суммы ниже относятся к {dayLabel(period)}. </p>}
     {planning.hasPins&&<p>Будущие суммы закреплены вручную. Сравнение использует автоматический расчёт. Ручные исключения остаются в действующем плане.</p>}
     {!compact&&deadline&&deadline.deficit>0&&<p>К желаемой дате на взнос и подушку не хватает {money(deadline.deficit)}. Ориентир дополнительного остатка — {money(Math.ceil(deadline.deficit/Math.max(1,planningMonths(day,goal.date))))} в месяц.</p>}
-    {showOptions&&early>0&&<p>Чтобы закрыть разрыв по ОП проверьте ранний перевод в Отбасы порядка {money(early)}. Оценка для {shortDate(day)} {day.slice(0,4)} из свободных денег после резервов: ОП на {shortDate(goal.date)} вырастет с {deadline?.op.toFixed(2)} до {target.toFixed(2)} при прочих равных.</p>}
+    {early.length>0&&<section><h3>Оценка раннего взноса в Отбасы</h3>
+      <p>Дата взноса {shortDate(day)} {day.slice(0,4)} · {early[0].bankDays} расчётных дней до {shortDate(goal.date)} {goal.date.slice(0,4)} · ставка {early[0].rate}% · договор {forecastMoney(early[0].contract)}. ОП с уже запланированными пополнениями {early[0].baseOp.toFixed(3)}.</p>
+      {early.map(row=><FinancialRow key={row.target} name={'ОП '+row.target.toFixed(2)} value={forecastMoney(row.amount)}
+        detail={row.amount>row.available?'Доступных денег для взноса сегодня недостаточно':'Расчётный эквивалент дополнительного взноса'}/>)}
+      <p>Перенос денег из БЦК зависит от даты доступности вклада и требует пересчёта процентов. Эти суммы показывают эффект дополнительного вознаграждения, а не гарантированный результат перераспределения.</p>
+    </section>}
     {same&&<p>Для всех трёх порогов лучшим оказался один вариант по дате покупки и капиталу среди проверенных вариантов.</p>}
     <div className={same?"strategy-matching":"strategy-cards"}>
       {statuses.map(profile=>{
@@ -79,7 +83,7 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
             <dt>Доход по вкладам</dt><dd>{profile.end?forecastMoney(profile.end.interest):'—'}</dd>
           </dl>}
           {!same&&<p>{advantages[profile.id]}</p>}
-          {profile.plan.termDecision&&<p>Условное переоткрытие БЦК под {profile.plan.termDecision.renewalRate}%. Подтвердите ставку и срок в банке.</p>}
+          {profile.plan.termDecision?.renewalRate!==undefined&&<p>Условное переоткрытие БЦК под {profile.plan.termDecision.renewalRate}%. Подтвердите ставку и срок в банке.</p>}
           {estimate.reached>goal.latest&&<p>Покупка позже допустимого срока.</p>}
           {profile.plan.liquidity>0&&<p>Кассовый разрыв к желаемой дате {forecastMoney(profile.plan.liquidity)}.</p>}
           {profile.end&&profile.end.op<loanScore(goal)&&<p>По прогнозу минимальный ОП ещё не достигнут.</p>}
@@ -100,6 +104,13 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
     {showOptions&&options&&<div>
       {options.family&&<section><h3>Госпремия · условный расчёт</h3>
         {options.family.rows.map(row=><p key={row.name}>{row.name}: {row.opened?'пополнение':'открытие и пополнение'} {forecastMoney(row.deposit)}, потенциальная премия {forecastMoney(row.premium)}{row.assumed?' · дату выплаты нужно подтвердить':''}.</p>)}
+        {([['Взносы в основной Отбасы',options.family.solo],['Семейный сценарий',options.family.estimate]] as const).map(([name,estimate])=>{
+          const row=estimate.latest;
+          return <FinancialRow key={String(name)} name={name} value={forecastMoney(row?.capital??0)}
+            detail={`ОП ${row?.op.toFixed(3)??'—'} · проценты ${forecastMoney(row?.interest??0)} · премии ${forecastMoney(row?.bonus??0)} · покупка ${dayLabel(estimate.reached)}`}/>;
+        })}
+        {options.familyMinimum?.estimate.reached&&options.familyMinimum.estimate.reached<=(options.family.estimate.reached||goal.latest)&&
+          <p>С минимальным порогом ОП семейный сценарий даёт покупку {shortDate(options.familyMinimum.estimate.reached)} {options.familyMinimum.estimate.reached.slice(0,4)}. Для применения проверьте оба вклада и условия объединения.</p>}
         <p>ОП к желаемой дате {options.family.estimate.deadline?.op.toFixed(2)??'—'} · капитал {forecastMoney(options.family.estimate.deadline?.capital??0)}. Расчёт ОП предполагает семейное объединение. Подтвердите право на премию, дату и условия объединения в банке.</p>
       </section>}
       {options.payoff.length>0&&<section><h3>Сравнение досрочного погашения Kaspi</h3>
@@ -118,5 +129,5 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
       onClick={clearPins}>Снять ручные закрепления</Button>}
   </div>;
   return compact?cards:<><p><strong>{planning.selected.name}</strong> · <Status tone={needsUpdate?'attention':'neutral'}>{label}</Status>
-    {planning.active.termDecision&&<> · Условный план с переоткрытием БЦК под {planning.active.termDecision.renewalRate}%</>}</p><Disclosure summary="Сравнить стратегии">{cards}</Disclosure></>;
+    {planning.active.termDecision?.renewalRate!==undefined&&<> · Условный план с переоткрытием БЦК под {planning.active.termDecision.renewalRate}%</>}</p><Disclosure summary="Сравнить стратегии">{cards}</Disclosure></>;
 }

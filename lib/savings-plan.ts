@@ -1,5 +1,5 @@
 import {selectInstallmentPositions,simulateInstallmentPayoff} from './installment-positions.ts';
-import {addDays,balance,cash,reserved,planningMonths,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy,type SavingsStrategy} from './finance.ts';
+import {addDays,balance,cash,dailyBudget,reserved,planningMonths,primaryOtbasy,otbasyDays,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy,type SavingsStrategy} from './finance.ts';
 
 export type SavingsOptimization=ReturnType<typeof optimizeSavings>;
 
@@ -20,6 +20,7 @@ export function monthlySavingsRows(data:Data,optimized:SavingsOptimization,until
         return [{...account,amount,funded,reason:[...new Set(deposits.map(row=>row.reason).filter(Boolean))].join(' · ')}];
       });
     rows.push({period,opening,income:sum(parts.map(row=>row.income)),expenses:sum(parts.map(row=>row.expenses)),
+      kaspi:sum(parts.map(row=>row.kaspi)),termTransfer:sum(parts.map(row=>row.termTransfer)),otInterest:sum(parts.map(row=>row.otInterest)),
       actualIncome:sum(actual.filter(row=>row.kind==='income').map(row=>row.amount)),
       actualExpenses:sum(actual.filter(row=>row.kind==='expense').map(row=>row.amount)),
       sale:sum(parts.map(row=>row.saleIncome)),interest:end.interest-interest,bonus:end.bonus-bonus,
@@ -95,13 +96,27 @@ function additionalMonthlyFunding(data:Data,goal:Goal,start:string,optimized:Sav
   return lower*100_000;
 }
 
+export function earlyOtbasyNeeds(data:Data,goal:Goal,date:string,optimized:SavingsOptimization){
+  const account=primaryOtbasy(data.accounts);
+  const base=optimized.estimate.deadline;
+  if(!account?.contract||!base||date>=goal.date)return [];
+  const rate=account.rate*optimized.model.rates/100;
+  const bankDays=otbasyDays(date,goal.date);
+  if(!rate||!bankDays)return [];
+  const available=Math.min(Math.max(0,cash(data)-reserved(data)),dailyBudget(data,date).save);
+  return [...new Set([loanScore(goal),loanScore(goal)+goal.buffer,loanScore(goal)+0.3,loanScore(goal)+0.6])].sort((a,b)=>a-b).map(target=>{
+    const amount=Math.ceil(Math.max(0,target-base.op)*account.contract/1000*36_000/(rate*bankDays));
+    return {target,amount,bankDays,rate,contract:account.contract,available,baseOp:base.op};
+  });
+}
+
 export function savingsCorrections(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
   const deadline=optimized.end;
   if(!deadline)return null;
   const targetOp=loanScore(goal)+goal.buffer;
-  const deposits=data.accounts.filter(a=>a.kind==='otbasy'&&a.contract>0);
-  const contract=Math.max(0,...deposits.map(a=>a.futureContract||a.contract));
-  const rate=Math.max(0,...deposits.map(a=>a.rate))*optimized.model.rates/100;
+  const deposit=primaryOtbasy(data.accounts);
+  const contract=deposit?.contract??0;
+  const rate=(deposit?.rate??0)*optimized.model.rates/100;
   const one=otbasyYield(100_000_000,rate,start,goal.date);
   const opGap=Math.max(0,targetOp-deadline.op);
   const earlyOpContribution=one&&contract?Math.ceil((opGap*contract/1000)*100_000_000/one):null;
@@ -209,15 +224,17 @@ export function conditionalFamilySavings(data:Data,goal:Goal,date:string,active:
   const hypothetical=[...awards,...missing].filter(row=>!row.actual&&!row.eligibilityConfirmed&&row.date>=date&&row.date<=goal.latest);
   if(!hypothetical.length)return null;
   const ids=new Set(hypothetical.map(row=>row.id));
-  const preview={...data,bonuses:[...data.bonuses,...missing].map(row=>ids.has(row.id)?{...row,eligibilityConfirmed:true}:row)};
-  const estimate=forecast(preview,goal,date,active.model,{conditionalBonus:true,allOtbasy:active.share===100,termDecision:active.termDecision});
+  const unpinned=clearSavingsPins(data,date);
+  const preview={...unpinned,bonuses:[...data.bonuses,...missing].map(row=>ids.has(row.id)?{...row,eligibilityConfirmed:true}:row)};
+  const estimate=optimizeSavings(preview,goal,date,active.model).estimate;
+  const solo=forecast(unpinned,goal,date,active.model,{allOtbasy:true,soloOtbasy:true,conditionalBonus:true});
   const rows=hypothetical.flatMap(award=>{
     const account=data.accounts.find(row=>row.id===award.account);
     const deposit=sum(estimate.deposits.filter(row=>row.account===award.account&&row.date.startsWith(String(award.year))).map(row=>row.amount));
     const premium=Math.floor(Math.min((data.settings.mrp[String(award.year)]??0)*200,Math.max(0,award.eligible+deposit-award.credited))*0.2);
     return account&&premium>0?[{name:account.name,opened:account.opened,deposit,premium,date:award.date,assumed:missing.some(row=>row.id===award.id)}]:[];
   });
-  return rows.length?{rows,estimate}:null;
+  return rows.length?{rows,estimate,solo}:null;
 }
 
 export function compareSavingsStrategies(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
@@ -249,9 +266,8 @@ export function compareSavingsContracts(data:Data,goal:Goal,start:string,scenari
     {id:'current',price:main.contract,contract:main.contract},
     {id:'adjusted',price:goal.price,contract:goal.price},
   ].map(settings=>{
-    const accounts=data.accounts.map(account=>account.id===main.id?{...account,futureContract:settings.contract}:account);
-    const estimate=optimizeSavings({...data,accounts},{...goal,price:settings.price},start,scenario).estimate;
-    return {...settings,estimate};
+    const estimate=optimizeSavings(data,goal,start,scenario,{opContract:settings.contract}).estimate;
+    return {...settings,price:goal.price,estimate};
   });
 }
 
@@ -264,8 +280,8 @@ export function savingsPlanCsv(rows:ReturnType<typeof monthlySavingsRows>){
   const accounts=[...new Map(rows.flatMap(row=>row.deposits.map(deposit=>[deposit.id,deposit.name] as const)))];
   const cell=(value:string|number)=>'"'+String(typeof value==='string'&&/^[=+@\-]/.test(value)?"'"+value:value).replaceAll('"','""')+'"';
   const amount=(value:number)=>(value/100).toFixed(2);
-  const header=['Месяц','Начальный капитал, ₸','Доход, ₸','Расход, ₸','Продажи, ₸','Проценты, ₸','Госпремия, ₸','Ликвидный остаток, ₸','Разрыв по взносу и подушке, ₸','ОП','Итоговый капитал, ₸',...accounts.map(([,name])=>name+' · пополнение, ₸')];
-  return '\ufeff'+[header,...rows.map(row=>[row.period,...[row.opening,row.income,row.expenses,row.sale,row.interest,row.bonus,row.liquid,row.deficit].map(amount),row.op.toFixed(4),amount(row.capital),
+  const header=['Месяц','Начальный капитал, ₸','Доход, ₸','Расход, ₸','Kaspi по графику, ₸','ЧДП в базовом прогнозе, ₸','Продажи, ₸','Перевод из закрытого БЦК в Отбасы, ₸','Вознаграждение Отбасы, ₸','Проценты всех вкладов, ₸','Госпремия, ₸','Ликвидный остаток, ₸','Разрыв по взносу и подушке, ₸','ОП','Итоговый капитал, ₸',...accounts.map(([,name])=>name+' · пополнение, ₸')];
+  return '\ufeff'+[header,...rows.map(row=>[row.period,...[row.opening,row.income,row.expenses,row.kaspi,0,row.sale,row.termTransfer,row.otInterest,row.interest,row.bonus,row.liquid,row.deficit].map(amount),row.op.toFixed(4),amount(row.capital),
     ...accounts.map(([id])=>amount(row.deposits.find(deposit=>deposit.id===id)?.amount??0))])].map(row=>row.map(cell).join(',')).join('\r\n');
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import {Fragment,useMemo,useState} from 'react';
-import {balance,downPayment,first,goalHoldings,goalPurpose,goalShare,governmentAwards,loanScore,money,month,nextBccMaturity,sum,usedReserve,type Data,type Goal} from '../lib/finance';
+import {balance,cash,downPayment,first,goalHoldings,goalPurpose,governmentAwards,loanScore,money,month,nextBccMaturity,primaryOtbasy,sum,usedReserve,type Data,type Goal} from '../lib/finance';
 import {compareSavingsRisks,compareSavingsContracts,compareSavingsStrategies,monthlySavingsRows,renewalEstimates,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
 import {dayLabel,shortDate} from './dashboard';
 import {Button} from './ui/button';
@@ -43,7 +43,7 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
   const sensitivity=useMemo(()=>savingsSensitivity(data,goal,day,optimized.model),[data,goal,day,optimized.model]);
   const estimate=optimized.estimate;
   const holdings=goalHoldings(data,{...goal,date:day});
-  const main=data.accounts.filter(account=>account.kind==='otbasy'&&goalShare(account)>0&&goalPurpose(account)==='down').sort((a,b)=>b.contract-a.contract)[0];
+  const main=primaryOtbasy(data.accounts);
   const target=estimate.deadline?.target??downPayment(goal)+goal.reserve;
   const needDown=target-goal.reserve;
   const opTarget=loanScore(goal)+goal.buffer;
@@ -112,7 +112,8 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
         ].map(metric=><div key={metric.name}><h3>{metric.name}</h3><strong>{metric.actual}</strong>
           <dl><dt>Прогноз</dt><dd>{metric.forecast}</dd><dt>Нужно</dt><dd>{metric.target}</dd></dl></div>)}
       </div>
-      <p className="goal-note">Готовность взноса учитывает доступные средства. В капитал цели также входят рыночные активы и срочные вклады до окончания срока.</p>
+      <p className="goal-note">Рынок в цели {money(holdings.market)} · депозиты в цели {money(holdings.otbasy+holdings.bcc)} · денежные счета {money(cash(data))}, из них выделено для цели {money(holdings.cashForGoal)}.</p>
+      {main&&<p className="goal-note">Фактический ОП {main.scoreDate?'по сверке на '+dateLabel(main.scoreDate):'из записи без даты сверки'} · действующая договорная сумма {money(main.contract)}.</p>}
     </section>
     {recommendations.length>0&&<section className="card goal-section">
       <SectionHeading title="Что поможет приблизить покупку"/>
@@ -140,7 +141,7 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
     <Disclosure className="card goal-details" summary="Подробности расчёта">
     <p>Порог ОП {loanScore(goal).toFixed(2)} · с вашим запасом {(loanScore(goal)+goal.buffer).toFixed(2)}. Семейный ОП требует сверки с банком. <a className="savings-source" href="https://hcsbk.kz/ru/faq/2562/2598/?SEC=2562">Условия Отбасы</a></p>
     {!goal.intermediate&&<p>Сейчас используется ОП из настроек цели. Для подтверждённого стандартного промежуточного займа действуют ориентиры 50% взноса и ОП от 5.</p>}
-    <p>{optimized.termDecision&&<>Расчёт предполагает переоткрытие БЦК под {optimized.termDecision.renewalRate}% номинальных. Ставку и срок нужно подтвердить. </>}Продажи учитываются по введённой оценке выручки. Расчёт основывается на банком подтверждённых суммах госпремий, если они ещё ожидают зачисления.</p>
+    <p>{optimized.termDecision?.renewalRate!==undefined&&<>Расчёт предполагает переоткрытие БЦК под {optimized.termDecision.renewalRate}% номинальных. Ставку и срок нужно подтвердить. </>}Продажи учитываются по введённой оценке выручки. Расчёт основывается на банком подтверждённых суммах госпремий, если они ещё ожидают зачисления.</p>
     {(otbasy.length>0||renewals.length>0)&&<div className="flow-day">
       <h3>Что проверить по вкладам</h3>
       {otbasy.map(account=>{

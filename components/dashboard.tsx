@@ -32,7 +32,7 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
   const goal=d.goals.find(g=>!g.completed);
   const spending=dailyBudget(d,date);
   const safe=safeEnvelopeSpending(d,date,spending);
-  const holdings=goal?goalHoldings(d,goal):null;
+  const holdings=goal?goalHoldings(d,{...goal,date}):null;
   const target=goal?downPayment(goal)+goal.reserve:0;
   const goalPercent=target>0?Math.max(0,Math.min(100,(holdings?.total??0)/target*100)):0;
   const capitalSlices=capitalKinds.map(([kind,label],index)=>({
