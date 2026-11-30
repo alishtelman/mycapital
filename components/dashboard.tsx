@@ -1,7 +1,7 @@
 'use client';
 import {Amount,Disclosure,FinancialRow,PaymentRow,SectionHeading} from './ui/finance';
 import {Activity,ArrowDownLeft,ArrowLeftRight,ArrowUpRight,ChevronLeft,ChevronRight,Landmark,ShieldCheck,ShoppingBag,Wallet} from 'lucide-react';
-import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,livingReserve,money,month,remainingEvent,sum,type Data,type Event} from '../lib/finance';
+import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,livingReserve,loanScore,money,month,remainingEvent,sum,type Data,type Event} from '../lib/finance';
 import {safeEnvelopeSpending} from '../lib/envelopes';
 import {nextMonthPlan} from '../lib/month-plan';
 import {Button} from './ui/button';
@@ -112,12 +112,25 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
   const living=livingReserve(data,undefined,period);
   const deposits=savingsRows(data,prediction,period,plan.savings);
   const toSave=sum(deposits.map(row=>row.amount));
-  const label=new Intl.DateTimeFormat('ru-KZ',{month:'long',year:'numeric',timeZone:'Asia/Almaty'}).format(new Date(period+'T12:00:00+05:00'));
+  const labelDate=new Date(period+'T12:00:00+05:00');
+  const label=new Intl.DateTimeFormat('ru-KZ',{month:'long',timeZone:'Asia/Almaty'}).format(labelDate);
+  const year=period.slice(0,4);
+  const goal=data.goals.find(item=>!item.completed);
+  const deadlineOp=prediction?.deadline?.op;
+  const reasons=(accountId:string)=>{
+    if(saved?.[accountId]!==undefined)return 'Ваш план';
+    const projected=(prediction?.deposits??[]).filter(row=>row.account===accountId&&first(row.date)===period);
+    if(projected.length)return [...new Set(projected.map(row=>row.reason).filter(Boolean))].join(' · ');
+    const account=data.accounts.find(row=>row.id===accountId);
+    if(account?.kind==='bcc'&&account.liquidity!=='liquid'&&!account.maturity)
+      return 'Укажите дату окончания вклада или доступность снятия в «Накоплениях»';
+    return undefined;
+  };
   return <section className="card month-screen">
     <header className="month-toolbar">
       <div className="month-switcher" role="group" aria-label="Период плана">
         <Button variant="ghost" className="month-step" aria-label="Предыдущий месяц" onClick={()=>changePeriod(month(period,-1))}><ChevronLeft size={18}/></Button>
-        <h1>{label}</h1>
+        <h1>{label} <span>{year}</span></h1>
         <Button variant="ghost" className="month-step" aria-label="Следующий месяц" onClick={()=>changePeriod(month(period,1))}><ChevronRight size={18}/></Button>
       </div>
       <Button variant="ghost" onClick={report}>Отчёт за месяц</Button>
@@ -138,7 +151,8 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
     </Disclosure>}
     <div className="month-life"><p>План на жизнь {money(plan.life)}</p><Button variant="ghost" onClick={openBudget}>Кошельки</Button></div>
     {deposits.length>0&&<Disclosure summary="В какие счета пополнить">
-      {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={row.transferred?'Уже переведено '+money(row.transferred):undefined} value={<Amount value={row.amount}/>}/>)}
+      {deadlineOp!==undefined&&goal&&<p className="month-saving-note">ОП к желаемой дате: {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})} из {(loanScore(goal)+goal.buffer).toLocaleString('ru-KZ')} по плану с запасом.</p>}
+      {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={[reasons(row.id),row.transferred?'Уже переведено '+money(row.transferred):''].filter(Boolean).join(' · ')||undefined} value={<Amount value={row.amount}/>}/>)}
       {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{saved?'Изменить план':'Задать свой план'}</Button>}
     </Disclosure>}
   </section>;

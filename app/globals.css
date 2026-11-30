@@ -190,7 +190,9 @@ button.list-row:focus-visible,.button:focus-visible{outline:2px solid var(--gree
 .dashboard-goal.card{padding-inline:16px}
 .month-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .month-switcher{display:grid;grid-template-columns:44px auto 44px;align-items:center;gap:4px}
-.month-switcher h1{font-size:clamp(19px,3vw,28px);margin:0;text-align:center;text-transform:capitalize}
+.month-switcher h1{font-size:clamp(17px,2vw,22px);font-weight:650;line-height:1.2;margin:0;text-align:center;text-transform:capitalize;white-space:nowrap}
+.month-switcher h1 span{font-size:.82em;font-weight:550;color:var(--muted);font-variant-numeric:tabular-nums}
+.month-saving-note{font-size:var(--type-caption);color:var(--muted);margin-block:var(--space-2)}
 .month-step.button{width:44px;height:44px;padding:0;justify-content:center;border-radius:10px}
 .month-screen details>details{margin-left:10px}
 @media(max-width:570px){
