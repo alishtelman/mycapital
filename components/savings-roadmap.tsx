@@ -86,10 +86,18 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
         <Button variant="ghost" onClick={()=>setSelectedMonth(null)}>Закрыть расчёт</Button></div>
         <dl><dt>Начальный капитал</dt><dd>{money(detailRow.opening)}</dd><dt>Поступления · план / факт</dt><dd>{money(detailRow.income)} / {money(detailRow.actualIncome)}</dd>
           <dt>Расходы · план / факт</dt><dd>{money(detailRow.expenses)} / {money(detailRow.actualExpenses)}</dd>
+          <dt>Обязательные платежи и покупки</dt><dd>{money(detailRow.obligations)}</dd><dt>На жизнь</dt><dd>{money(detailRow.living)}</dd>
+          <dt>ЧДП Kaspi · базовый план</dt><dd>{money(0)}</dd>
           <dt>Продажи / госпремия</dt><dd>{money(detailRow.sale)} / {money(detailRow.bonus)}</dd>
-          <dt>Ожидаемые проценты</dt><dd>{money(detailRow.interest)}</dd><dt>Доступный остаток</dt><dd>{money(detailRow.liquid)}</dd>
+          <dt>Ожидаемые проценты</dt><dd>{money(detailRow.interest)}</dd><dt>Доступный первоначальный взнос</dt><dd>{money(detailRow.availableDown)}</dd><dt>Доступный остаток</dt><dd>{money(detailRow.liquid)}</dd>
           <dt>Разрыв по взносу и подушке</dt><dd>{money(detailRow.deficit)}</dd><dt>Итоговый капитал с активами</dt><dd>{money(detailRow.capital)}</dd></dl>
         {detailRow.deposits.map(deposit=><FinancialRow key={deposit.id} name={deposit.name} detail={`${deposit.reason||'Пополнения'} · факт ${money(deposit.funded)}`} value={money(deposit.amount)}/>)}
+        {estimate.deposits.filter(item=>first(item.date)===detailRow.period&&item.amount>0).map((item,index)=>
+          <FinancialRow key={index} name={data.accounts.find(account=>account.id===item.account)?.name??'Подушка'}
+            detail={dateLabel(item.date)+' · '+(item.reason??'Запланированный перевод')} value={money(item.amount)}/>)}
+        {estimate.termActions.filter(item=>first(item.date)===detailRow.period).map((item,index)=>
+          <FinancialRow key={index} name={item.action} detail={dateLabel(item.date)+(item.maturity?' · до '+dateLabel(item.maturity):'')} value={money(item.amount)}/>)}
+
       </div>;
   return <>
     <section className="card capital-summary goal-hero">
@@ -192,14 +200,15 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
           </dl>
         </Disclosure>;
       })}
-      {risks.length>0&&<Disclosure summary="Что изменится при меньших доходах или росте расходов">
+      {risks.length>0&&<Disclosure summary="Устойчивость плана">
+        <p>Проверка альтернативного договора на дату покупки. При отказе в изменении действует текущая договорная сумма.</p>
         {risks.map(({name,estimate})=><FinancialRow key={name} name={name} value={dateLabel(estimate.reached)}
-          detail={`ОП ${estimate.deadline?.op.toFixed(2)??'—'} · разрыв ${money(estimate.deadline?.deficit??0)}`}/>)}
+          detail={`ОП и взнос на ${dateLabel(goal.date)}: ${estimate.deadline?.op.toFixed(2)??'—'} / ${money(estimate.deadline?.availableDown??0)} · на ${dateLabel(goal.latest)}: ${estimate.latest?.op.toFixed(2)??'—'} / ${money(estimate.latest?.availableDown??0)}`}/>)}
       </Disclosure>}
       {contracts.length>0&&<Disclosure summary="Сравнить договорные суммы">
-        <p>Изменение договора моделируется с начала прогноза. Условия и ставку займа после изменения подтвердит банк.</p>
+        <p>{goal.contractChangeDate?'Сценарная дата изменения договора — '+dateLabel(goal.contractChangeDate)+'.':'Изменение договора моделируется с начала прогноза.'} Условия и ставку займа после изменения подтвердит банк.</p>
         {contracts.map(({id,price,contract,estimate})=><FinancialRow key={id} name={`Объект ${money(price)} · договор ${money(contract)}`}
-          detail={`ОП ${loanScore(goal)}: ${dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal))?.date)} · ОП с запасом: ${dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal)+goal.buffer)?.date)}`}
+          detail={`Взнос готов ${dateLabel(estimate.rows.find(row=>row.availableDown>=row.target-goal.reserve&&row.cashFloor>=0)?.date)} · ОП с запасом ${dateLabel(estimate.rows.find(row=>row.op>=loanScore(goal)+goal.buffer)?.date)} · на ${dateLabel(goal.date)} ОП ${estimate.deadline?.op.toFixed(2)??'—'}, взнос ${money(estimate.deadline?.availableDown??0)} · на ${dateLabel(goal.latest)} ОП ${estimate.latest?.op.toFixed(2)??'—'}, взнос ${money(estimate.latest?.availableDown??0)}`}
           value={dateLabel(estimate.reached)}/>)}
       </Disclosure>}
     </Disclosure>
@@ -210,7 +219,7 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
         {options.map(option=><FinancialRow key={option.rate} name={option.rate.toLocaleString('ru-KZ')+'% годовых'} value={money(option.interest)}/>)}
       </div>)}
     </Disclosure>}
-    <p>ОП = банковское вознаграждение × 1 000 ÷ договорная сумма. В прогнозе используется номинальная ставка и действующие даты доступа к деньгам.</p>
+    <p>ОП = банковское вознаграждение × 1 000 ÷ договорная сумма. Для Отбасы применяем расчётную базу 30/360, для БЦК — оценку Actual/365 по номинальной ставке. Условия будущих вкладов сценарные. Сравнение использует набор вариантов размещения, а не полный перебор всех сумм.</p>
     <Disclosure summary="Полный денежный поток по месяцам">
       {rows.map(row=><FinancialRow key={row.period} name={dayLabel(row.period)} value={money(row.capital)}
         detail={`Начальный капитал ${money(row.opening)} · доходы ${money(row.income)} · расходы ${money(row.expenses)} · продажи ${money(row.sale)} · проценты ${money(row.interest)} · госпремия ${money(row.bonus)}`}/>)}

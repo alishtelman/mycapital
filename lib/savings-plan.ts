@@ -20,11 +20,12 @@ export function monthlySavingsRows(data:Data,optimized:SavingsOptimization,until
         return [{...account,amount,funded,reason:[...new Set(deposits.map(row=>row.reason).filter(Boolean))].join(' · ')}];
       });
     rows.push({period,opening,income:sum(parts.map(row=>row.income)),expenses:sum(parts.map(row=>row.expenses)),
+      living:sum(parts.map(row=>row.livingExpenses)),obligations:sum(parts.map(row=>row.expenses-row.livingExpenses)),
       kaspi:sum(parts.map(row=>row.kaspi)),termTransfer:sum(parts.map(row=>row.termTransfer)),otInterest:sum(parts.map(row=>row.otInterest)),
       actualIncome:sum(actual.filter(row=>row.kind==='income').map(row=>row.amount)),
       actualExpenses:sum(actual.filter(row=>row.kind==='expense').map(row=>row.amount)),
       sale:sum(parts.map(row=>row.saleIncome)),interest:end.interest-interest,bonus:end.bonus-bonus,
-      op:end.op,liquid:end.liquid,deficit:end.deficit,savings:end.savings,capital:end.capital,deposits});
+      op:end.op,availableDown:end.availableDown,liquid:end.liquid,deficit:end.deficit,savings:end.savings,capital:end.capital,deposits});
     opening=end.capital;
     interest=end.interest;
     bonus=end.bonus;
@@ -137,27 +138,30 @@ export function savingsSensitivity(data:Data,goal:Goal,date:string,model:Scenari
 }
 
 export function compareSavingsRisks(data:Data,goal:Goal,date:string,model:Scenario){
-  const premiums=data.rules.filter(rule=>rule.kind==='income'&&(rule.repeat==='quarterly'||/преми|13[-‑ ]/i.test(rule.name)));
-  const premiumIds=new Set(premiums.map(rule=>rule.id));
-  const validPolicy=model.otbasyShare===100?{allOtbasy:true}:{};
+  const premiums=new Set(data.rules.filter(rule=>rule.kind==='income'&&rule.repeat==='quarterly').map(rule=>rule.id));
   const reduce=(value:number)=>Math.round(value*0.8);
-  const tests=[
-    {name:'Премии на 20% ниже',data:{...data,rules:data.rules.map(rule=>premiumIds.has(rule.id)?{...rule,amount:reduce(rule.amount),
-      base:rule.base===undefined?undefined:reduce(rule.base)}:rule),events:data.events.map(event=>event.kind==='income'&&
-      (premiumIds.has(event.rule)||/преми|13[-‑ ]/i.test(event.name))?{...event,amount:reduce(event.amount)}:event)},model},
-    {name:'Расходы на жизнь на 10% выше',data,model:{...model,expenses:model.expenses*1.1}},
-    {name:'Продажи на месяц позже',data:{...data,settings:{...data.settings,plannedSales:data.settings.plannedSales?.map(sale=>({...sale,date:month(sale.date,1)}))}},model},
-    {name:'Ставки БЦК на 2 п. п. ниже',data:{...data,accounts:data.accounts.map(account=>account.kind==='bcc'?{
-      ...account,rate:Math.max(0,account.rate-2),nominal:account.nominal===undefined?undefined:Math.max(0,account.nominal-2),
-    }:account)},model},
+  const premiumData={...data,
+    rules:data.rules.map(rule=>premiums.has(rule.id)?{...rule,amount:reduce(rule.amount),base:rule.base===undefined?undefined:reduce(rule.base)}:rule),
+    events:data.events.map(event=>event.kind==='income'&&premiums.has(event.rule)?{...event,amount:reduce(event.amount)}:event)};
+  const rate=goal.futureBccRate??Math.max(0,...data.accounts.filter(account=>account.kind==='bcc'&&account.liquidity!=='liquid').map(account=>account.nominal??0));
+  const cases=[
+    {name:'Доходы ниже на 10%',scenario:{...model,income:model.income*0.9}},
+    {name:'Расходы выше на 10%',scenario:{...model,expenses:model.expenses*1.1},policy:{billsFactor:1.1}},
+    {name:'Квартальная премия ниже на 20%',data:premiumData},
+    {name:'Новый БЦК ниже на 2 п. п.',goal:{...goal,futureBccRate:Math.max(0,rate-2)}},
+    {name:'Банк не согласовал семейное объединение',policy:{noFamilyMerge:true}},
+    {name:'Банк не согласовал изменение договора',policy:{}},
   ];
-  return tests.map(test=>({name:test.name,estimate:forecast(test.data,goal,date,test.model,validPolicy)}));
+  const alternative={...goal,contractChangeDate:goal.contractChangeDate||goal.date};
+  return cases.map((test,index)=>({name:test.name,estimate:optimizeSavings(test.data??data,
+    {...alternative,...test.goal,contractChangeDate:alternative.contractChangeDate},date,test.scenario??model,
+    {...(index===cases.length-1?{}:{opContract:goal.price}),...test.policy}).estimate}));
 }
 
 export function compareRiskProfiles(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
   const score=loanScore(goal);
   return [
-    {id:'yield' as const,name:'Максимальная доходность',target:score},
+    {id:'yield' as const,name:'Быстрая покупка',target:score},
     {id:'balanced' as const,name:'Сбалансированная',target:score+goal.buffer},
     {id:'conservative' as const,name:'Консервативная',target:Math.max(score+0.6,score+goal.buffer)},
   ].map(profile=>({...profile,plan:profile.id==='balanced'?optimized:optimizeSavings(data,{...goal,buffer:profile.target-score},start,optimized.model)}));
@@ -219,7 +223,7 @@ export function conditionalFamilySavings(data:Data,goal:Goal,date:string,active:
     const owner=account.owner.trim().toLocaleLowerCase('ru');
     if(!owner||owners.has(owner)||!(data.settings.mrp[String(year)]>0))return [];
     owners.add(owner);
-    return [{id:'hypothetical-bonus:'+account.id,account:account.id,year,date:`${year+1}-04-01`,eligible:account.eligible,credited:account.awarded,actual:0,eligibilityConfirmed:false}];
+    return [{id:'hypothetical-bonus:'+account.id,account:account.id,year,date:`${year+1}-03-01`,eligible:account.eligible,credited:account.awarded,actual:0,eligibilityConfirmed:false}];
   });
   const hypothetical=[...awards,...missing].filter(row=>!row.actual&&!row.eligibilityConfirmed&&row.date>=date&&row.date<=goal.latest);
   if(!hypothetical.length)return null;
@@ -280,8 +284,8 @@ export function savingsPlanCsv(rows:ReturnType<typeof monthlySavingsRows>){
   const accounts=[...new Map(rows.flatMap(row=>row.deposits.map(deposit=>[deposit.id,deposit.name] as const)))];
   const cell=(value:string|number)=>'"'+String(typeof value==='string'&&/^[=+@\-]/.test(value)?"'"+value:value).replaceAll('"','""')+'"';
   const amount=(value:number)=>(value/100).toFixed(2);
-  const header=['Месяц','Начальный капитал, ₸','Доход, ₸','Расход, ₸','Kaspi по графику, ₸','ЧДП в базовом прогнозе, ₸','Продажи, ₸','Перевод из закрытого БЦК в Отбасы, ₸','Вознаграждение Отбасы, ₸','Проценты всех вкладов, ₸','Госпремия, ₸','Ликвидный остаток, ₸','Разрыв по взносу и подушке, ₸','ОП','Итоговый капитал, ₸',...accounts.map(([,name])=>name+' · пополнение, ₸')];
-  return '\ufeff'+[header,...rows.map(row=>[row.period,...[row.opening,row.income,row.expenses,row.kaspi,0,row.sale,row.termTransfer,row.otInterest,row.interest,row.bonus,row.liquid,row.deficit].map(amount),row.op.toFixed(4),amount(row.capital),
+  const header=['Месяц','Начальный капитал, ₸','Доход, ₸','Расход всего, ₸','Обязательные расходы и покупки, ₸','На жизнь, ₸','Kaspi по графику, ₸','ЧДП в базовом прогнозе, ₸','Продажи, ₸','Перевод из закрытого БЦК в Отбасы, ₸','Вознаграждение Отбасы, ₸','Проценты всех вкладов, ₸','Госпремия, ₸','Ликвидный остаток, ₸','Доступный первоначальный взнос, ₸','Разрыв по взносу и подушке, ₸','ОП','Итоговый капитал, ₸',...accounts.map(([,name])=>name+' · пополнение, ₸')];
+  return '\ufeff'+[header,...rows.map(row=>[row.period,...[row.opening,row.income,row.expenses,row.obligations,row.living,row.kaspi,0,row.sale,row.termTransfer,row.otInterest,row.interest,row.bonus,row.liquid,row.availableDown,row.deficit].map(amount),row.op.toFixed(4),amount(row.capital),
     ...accounts.map(([id])=>amount(row.deposits.find(deposit=>deposit.id===id)?.amount??0))])].map(row=>row.map(cell).join(',')).join('\r\n');
 }
 

@@ -222,6 +222,8 @@ export function Workspace(){
       if(entity==='goals'&&v.familyPackage&&(!v.familyAccount||!v.familyMonth||Number(v.familyContribution)<=0)){
         N('Для семейного пакета выберите вклад супруги, месяц и сумму взноса.');return;
       }
+      if(entity==='goals'&&!v.futureBccMonths)delete v.futureBccMonths;
+      if(entity==='goals'&&!v.futureBccRate)delete v.futureBccRate;
       const previous=data[entity] as unknown as Record<string,Value>[];
       const account=entity==='accounts'?data.accounts.find(row=>row.id===v.id):undefined;
       if(account?.kind==='otbasy'&&account.scoreDate&&v.kind==='otbasy'&&String(v.scoreDate??'')<account.scoreDate){N('Укажите дату сверки не раньше сохранённой.');return;}

@@ -53,7 +53,7 @@ test('условный перевод и переоткрытие не удва�
   const baseline=forecast(data,goal,today,undefined,{});
   const moved=forecast(data,goal,today,undefined,{termDecision:{account:'term',transferShare:100,months:3}});
   assert.equal(moved.rows[2].bcc,0);
-  assert.equal(moved.rows[2].capital,baseline.rows[2].capital);
+  assert.equal(moved.rows[2].capital,baseline.rows[2].capital+moved.rows[2].otInterest);
   assert.ok(moved.deadline!.op>baseline.deadline!.op);
   const renewed=forecast(data,goal,today,undefined,{termDecision:{account:'term',transferShare:0,renewalRate:14,months:3}});
   assert.equal(renewed.deadline!.availableBcc,0);

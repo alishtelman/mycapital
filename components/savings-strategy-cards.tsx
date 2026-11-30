@@ -79,8 +79,10 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
             <dt>Прогноз покупки</dt><dd>{estimate.reached?dayLabel(estimate.reached):'За горизонтом'}</dd>
             <dt>Целевой ОП</dt><dd>{profile.target.toLocaleString('ru-KZ')}</dd>
             <dt>ОП · {shortDate(goal.date)} / {shortDate(goal.latest)}</dt><dd>{estimate.deadline?.op.toFixed(2)??'—'} / {estimate.latest?.op.toFixed(2)??'—'}</dd>
-            <dt>Накопления</dt><dd>{profile.end?forecastMoney(profile.end.savings):'—'}</dd>
-            <dt>Доход по вкладам</dt><dd>{profile.end?forecastMoney(profile.end.interest):'—'}</dd>
+            <dt>Капитал · {shortDate(goal.date)}</dt><dd>{estimate.deadline?forecastMoney(estimate.deadline.capital):'—'}</dd>
+            <dt>Капитал · {shortDate(goal.latest)}</dt><dd>{estimate.latest?forecastMoney(estimate.latest.capital):'—'}</dd>
+            <dt>Взнос · {shortDate(goal.date)}</dt><dd>{estimate.deadline?forecastMoney(estimate.deadline.availableDown):'—'}</dd>
+            <dt>Взнос · {shortDate(goal.latest)}</dt><dd>{estimate.latest?forecastMoney(estimate.latest.availableDown):'—'}</dd>
           </dl>}
           {!same&&<p>{advantages[profile.id]}</p>}
           {profile.plan.termDecision?.renewalRate!==undefined&&<p>Условное переоткрытие БЦК под {profile.plan.termDecision.renewalRate}%. Подтвердите ставку и срок в банке.</p>}
@@ -120,7 +122,7 @@ export function SavingsStrategyCards({data,goal,day,period,planning,busy,apply,c
           'Недостаточно свободных средств либо нужна сверенная детализация графика.'}/>)}
       </section>}
     </div>}
-    {selected&&<a className="button ghost" download={`tenge-${selected.id}.csv`} href={'data:text/csv;charset=utf-8,'+encodeURIComponent(savingsPlanCsv(monthlySavingsRows(data,selected.plan,selected.plan.estimate.reached||goal.latest)))}>Помесячный расчёт выбранной стратегии</a>}
+    {selected&&<a className="button ghost" download={`tenge-${selected.id}.csv`} href={'data:text/csv;charset=utf-8,'+encodeURIComponent(savingsPlanCsv(monthlySavingsRows(data,selected.plan,[selected.plan.estimate.reached,goal.latest].sort().at(-1)!)))}>Помесячный расчёт выбранной стратегии</a>}
     {data.settings.archivedMonthlySavingPlan?.[period]&&<Disclosure summary="Прежние закреплённые суммы">
       {Object.entries(data.settings.archivedMonthlySavingPlan[period]).map(([id,value])=><p key={id}>
         {data.accounts.find(row=>row.id===id)?.name??id} · {money(value)}</p>)}

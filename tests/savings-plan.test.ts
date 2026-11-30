@@ -82,7 +82,7 @@ test('более поздний срочный вклад блокируется
   d.settings.plannedSales=[{id:'sale',account:'gold',date:'2027-03-01',value:tenge(1_000_000),proceeds:tenge(950_000)}];
   const plan=optimizeSavings(d,goal,today,scenario);
   assert.equal(plan.end?.availableBcc,0);
-  assert.ok(!plan.estimate.deposits.some(row=>row.account==='bcc'));
+  assert.ok(!plan.estimate.deposits.some(row=>row.account==='bcc'&&!row.reason?.startsWith('Сценарный вклад')));
   assert.equal(monthlySavingsRows(d,plan,goal.latest).find(row=>row.period==='2027-03-01')?.sale,tenge(950_000));
   assert.equal(forecast(d,goal,today,{...scenario,market:80},{}).rows.find(row=>row.date==='2027-03-31')?.saleIncome,tenge(760_000));
   assert.equal(forecast(d,goal,today,scenario,{excludeSales:true}).rows.some(r=>r.saleIncome>0),false);
@@ -116,7 +116,7 @@ test('проверенная база госпремии супруги полу
   assert.equal(wife?.amount,tenge(200_000));
   assert.match(wife?.reason??'',/госпремии/);
   assert.equal(estimate.deadline?.bonus,0);
-  const deposits=estimate.deposits.filter(row=>row.date===today);
+  const deposits=estimate.deposits.filter(row=>row.date.startsWith('2026-12'));
   assert.ok(deposits.some(row=>row.account==='bcc'&&row.amount>0));
 });
 
@@ -153,7 +153,7 @@ test('принятое пополнение после досрочного за
     {id:'priority-item',target:'priority',name:'Мой план',group:'bcc',amount:tenge(100_000),reason:''},
   ]}];
   const result=forecast(d,goal,'2026-11-28',scenario,{});
-  assert.deepEqual(result.deposits.filter(row=>row.account==='priority').map(row=>[row.date,row.amount]),[['2026-12-01',tenge(100_000)]]);
+  assert.deepEqual(result.deposits.filter(row=>row.account==='priority').map(row=>[row.date,row.amount]),[['2026-12-31',tenge(100_000)]]);
 });
 
 
@@ -347,4 +347,68 @@ test('частичный фактический взнос вычитается 
   const result=forecast(data,configured,today,scenario,{allOtbasy:true,conditionalBonus:true});
   assert.equal(result.deposits.find(row=>row.account==='wife')?.amount,tenge(565_000));
   assert.equal(result.deadline?.bonus,tenge(346_000));
+});
+
+test('январские деньги не финансируют декабрьский взнос, ранний декабрьский взнос даёт больший ОП',()=>{
+  const data=empty();
+  data.accounts=[account('cash','cash',0),account('ot','otbasy',0,{rate:2,contract:tenge(32_000_000)})];
+  data.rules=[{id:'one',name:'Поступление',kind:'income',amount:tenge(4_750_000),date:'2026-12-01',repeat:'once',active:true}];
+  const early=forecast(data,goal,today,scenario,{allOtbasy:true});
+  const late=forecast({...data,rules:[{...data.rules[0],date:'2026-12-31'}]},goal,today,scenario,{allOtbasy:true});
+  assert.equal(early.deposits.find(row=>row.account==='ot')?.date,'2026-12-01');
+  assert.equal(late.deposits.find(row=>row.account==='ot')?.date,'2026-12-31');
+  assert.ok(early.rows[0].op>late.rows[0].op);
+  assert.equal(early.rows[0].target,tenge(17_000_000));
+  assert.equal(forecast(data,{...goal,contractChangeDate:'2027-08-31'},today,scenario,{opContract:tenge(30_000_000)}).deadline?.target,tenge(16_000_000));
+});
+
+test('прогноз БЦК восстанавливает проценты до старта, учитывая уже выплаченные',()=>{
+  const data=empty();
+  data.accounts=[account('bcc','bcc',800_000,{opened:'2026-10-30',maturity:'2027-01-30',liquidity:'term',nominal:16.7,paidInterest:0})];
+  const result=forecast(data,goal,'2026-11-30',scenario,{});
+  const january=result.rows.find(row=>row.date==='2027-01-31')!;
+  const expected=tenge(800_000)+Math.round(tenge(800_000)*0.167*92/365);
+  assert.ok(Math.abs(january.availableBcc-expected)<=2);
+  data.accounts[0].paidInterest=tenge(10_000);
+  assert.equal(forecast(data,goal,'2026-11-30',scenario,{}).rows.find(row=>row.date==='2027-01-31')?.availableBcc,january.availableBcc-tenge(10_000));
+});
+
+test('срочная лестница рассматривает разные месяцы и возвращает деньги для повторного размещения',()=>{
+  const data=fixture();
+  data.accounts[3]={...data.accounts[3],liquidity:'term',maturity:'2027-01-30',nominal:16.7,termMonths:2};
+  const result=forecast(data,{...goal,depositMinimumGain:0},today,{...scenario,otbasyShare:35},{ladderShare:100,noBccFunding:true});
+  const placements=result.termActions.filter(row=>row.action==='Сценарное срочное размещение');
+  assert.ok(new Set(placements.map(row=>row.date.slice(0,7))).size>=3);
+  assert.ok(result.termActions.some(row=>row.action==='Окончание срочного размещения'));
+  assert.ok(placements.some(row=>row.date.startsWith('2027-04')||row.date.startsWith('2027-05')));
+});
+
+test('семейная премия появляется к марту, а подушка остается отдельной от взноса',()=>{
+  const data=fixture();
+  data.settings.mrp['2026']=tenge(4325);
+  const configured={...goal,familyPackage:true,familyAccount:'wife',familyMonth:today,familyContribution:tenge(865_000),familyMergeDate:'2027-08-31'};
+  const result=forecast(data,configured,today,scenario,{allOtbasy:true,conditionalBonus:true});
+  assert.equal(result.rows.find(row=>row.date==='2027-02-28')?.bonus,0);
+  assert.equal(result.rows.find(row=>row.date==='2027-03-31')?.bonus,tenge(346_000));
+  assert.ok(result.deadline!.reserves>0);
+  assert.equal(result.deadline!.target,tenge(9_000_000));
+  assert.equal(result.rows.find(row=>row.date==='2027-02-28')?.op,result.rows.find(row=>row.date==='2027-02-28')?.personalOp);
+});
+
+test('срочные размещения, гос­премии и переводы сохраняют баланс капитала по периодам',()=>{
+  const data=fixture();
+  data.accounts[3]={...data.accounts[3],liquidity:'term',opened:'2026-10-30',maturity:'2027-01-30',nominal:16.7,termMonths:3};
+  data.settings.mrp['2026']=tenge(4325);
+  const configured={...goal,familyPackage:true,familyAccount:'wife',familyMonth:today,familyContribution:tenge(865_000),depositMinimumGain:0};
+  const result=forecast(data,configured,today,{...scenario,otbasyShare:35},{ladderShare:100,conditionalBonus:true,noBccFunding:true});
+  let capital=result.startingCapital,interest=0,bonus=0;
+  for(const row of result.rows){
+    assert.equal(row.capital,capital+row.income-row.expenses+row.interest-interest+row.bonus-bonus,row.date);
+    capital=row.capital;interest=row.interest;bonus=row.bonus;
+  }
+  const denied=forecast(data,configured,today,scenario,{conditionalBonus:true,allOtbasy:true,noFamilyMerge:true});
+  const combined=forecast(data,configured,today,scenario,{conditionalBonus:true,allOtbasy:true});
+  assert.equal(denied.deadline!.capital,combined.deadline!.capital);
+  assert.equal(denied.deadline!.op,denied.deadline!.personalOp);
+  assert.ok(denied.deadline!.availableDown<combined.deadline!.availableDown);
 });

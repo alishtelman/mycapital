@@ -7,7 +7,7 @@ export type Category = {id:string; name:string; budget:number; minimum:number; m
 export type Purchase = {id:string; name:string; date:string; amount:number; minimum:number; maximum:number; rank:number; required:boolean; movable:boolean; staged:boolean; category:string; status:'planned'|'done'|'canceled'; comment:string};
 export type InstallmentPosition={name:string;balance:number;total?:number;paid?:number};
 export type Debt = {id:string; name:string; kind:'mortgage'|'installment'; balance:number; payment:number; date:string; rate:number; apr:number; original:number; confirmed:boolean; kaspiMode?:'aggregate'|'individual'; accountedPayments?:string[]; positions?:InstallmentPosition[]; positionsDate?:string; installments?:{date:string;amount:number}[]};
-export type Goal = {id:string; name:string; price:number; down:number; reserve:number; date:string; latest:string; score:number; buffer:number; laterScore:number; rentMin:number; rentMax:number; rate:number; laterRate:number; completed:boolean; intermediate?:boolean; familyPackage?:boolean; familyAccount?:string; familyMonth?:string; familyContribution?:number; familyPremiumConfirmed?:boolean; familyMergeConfirmed?:boolean};
+export type Goal = {id:string; name:string; price:number; down:number; reserve:number; date:string; latest:string; score:number; buffer:number; laterScore:number; rentMin:number; rentMax:number; rate:number; laterRate:number; completed:boolean; intermediate?:boolean; familyPackage?:boolean; familyAccount?:string; familyMonth?:string; familyContribution?:number; familyPremiumConfirmed?:boolean; familyMergeConfirmed?:boolean; familyMergeDate?:string; contractChangeDate?:string; depositMinimumGain?:number; futureBccRate?:number; futureBccMonths?:number};
 export type Scenario = {id:string; name:string; income:number; expenses:number; rates:number; market:number; price:number; bonusDelay:number; otbasyShare:number};
 export type Item = {id:string; name:string; amount:number; target:string; reason:string; group:string; budgetMonth?:string};
 export type Plan = {id:string; date:string; items:Item[]; status:'accepted'|'released'};
@@ -60,6 +60,21 @@ export function regressedOtbasySnapshots(current:Account[],incoming:Account[]){
 }
 export const bonus = (eligible:number,mrp:number,previouslyRewarded=0) => Math.round(Math.min(Math.max(0,eligible-previouslyRewarded),mrp*200)*0.2);
 export const downPayment = (goal:Goal) => Math.round(goal.price*Math.max(goal.down,goal.intermediate?50:0)/100);
+export const purchaseDownPayment = (goal:Goal,contract:number,priceFactor=1) =>
+  Math.max(Math.round(downPayment(goal)*priceFactor),Math.ceil(contract/2));
+export function accruedBccInterest(a:Account,entries:Entry[],end:string){
+  let cursor=a.balanceDate&&a.balanceDate>a.opened?a.balanceDate:a.opened;
+  if(!cursor||!end||end<=cursor||!a.nominal)return 0;
+  let principal=a.opening,total=0;
+  const moves=entries.filter(t=>!t.openingBalanceIncluded&&(t.from===a.id||t.to===a.id))
+    .sort((x,y)=>x.date.localeCompare(y.date));
+  for(const item of moves.filter(t=>t.date>=cursor&&t.date<end)){
+    total+=bccYield(a,principal,days(cursor,item.date));
+    principal+=(item.to===a.id?item.amount:0)-(item.from===a.id?item.amount:0);
+    cursor=item.date;
+  }
+  return total+bccYield(a,principal,days(cursor,end));
+}
 export const loanScore = (goal:Goal) => Math.max(goal.score,goal.intermediate?5:0);
 export const ruleAmount = (r:Rule) => r.base&&r.percent ? Math.round(r.base*r.percent/100) : r.amount;
 export const categoryBudget = (d:Data,c:Category,date:string) => d.settings.monthly?.[first(date)]?.[c.id]??c.budget;
@@ -463,17 +478,19 @@ export function nextBccMaturity(account:Account,date:string){
   return maturity;
 }
 
-export type SavingsPolicy={opContract?:number;soloOtbasy?:boolean;noBccFunding?:boolean;conditionalBonus?:boolean; excludeSales?:boolean; monthlyExtra?:number; fixedOtbasy?:number; allOtbasy?:boolean; termDecision?:{account:string;transferShare:number;renewalRate?:number;months:number;topup?:number}; endDate?:string};
+export type SavingsPolicy={opContract?:number; ladderShare?:number; singleTermOnly?:boolean; billsFactor?:number; noFamilyMerge?:boolean;soloOtbasy?:boolean;noBccFunding?:boolean;conditionalBonus?:boolean; excludeSales?:boolean; monthlyExtra?:number; fixedOtbasy?:number; allOtbasy?:boolean; termDecision?:{account:string;transferShare:number;renewalRate?:number;months:number;topup?:number}; endDate?:string};
 
 export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:SavingsPolicy){
   const accounts=d.accounts.filter(a=>a.kind==='otbasy'&&goalShare(a)>0&&goalPurpose(a)==='down');
   const main=primaryOtbasy(accounts.filter(a=>!goal.familyPackage||a.id!==goal.familyAccount));
   const familyAccount=goal.familyPackage&&!policy?.soloOtbasy?accounts.find(a=>a.id===goal.familyAccount&&a.id!==main?.id):undefined;
-  const contract=policy?.opContract??main?.contract??0;
-  const opAccounts=policy?.soloOtbasy?accounts.filter(a=>a.id===main?.id):accounts;
+  const initialContract=main?.contract??0;
+  const contractAt=(date:string)=>policy?.opContract!==undefined&&(!goal.contractChangeDate||date>=goal.contractChangeDate)?policy.opContract:initialContract;
+  const opAccounts=policy?.soloOtbasy||policy?.noFamilyMerge?accounts.filter(a=>a.id===main?.id):accounts;
   let otbasy=sum(accounts.map(a=>goalValue(a,d.transactions)));
   // The bank's actual score is tied to the contract, independent of the amount earmarked in MyCapital.
   let interest=sum(opAccounts.map(a=>opInterestAt(a,d.transactions,start)));
+  let personalInterest=main?opInterestAt(main,d.transactions,start):0;
   const cushionAccounts=d.accounts.filter(a=>goalPurpose(a)==='cushion'&&(policy?['cash','reserve'].includes(a.kind)||a.kind==='bcc'&&a.liquidity==='liquid':a.kind==='cash'||availableForGoal(a,goal.date)));
   let reserves=sum(cushionAccounts.map(a=>goalValue(a,d.transactions)));
   const bccAccounts=d.accounts.filter(a=>a.kind==='bcc'&&goalShare(a)>0&&goalPurpose(a)==='down')
@@ -496,12 +513,21 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
   const marketFactor=(s?.market??100)/100;
   const sales=(policy?.excludeSales?[]:d.settings.plannedSales??[]).filter(sale=>sale.date>=start&&!d.transactions.some(t=>t.kind==='sale'&&t.plannedSale===sale.id))
     .sort((a,b)=>a.date.localeCompare(b.date));
-  const down=Math.round(downPayment(goal)*(s?.price??100)/100);
+
   const end=policy?.endDate??month(start,36);
   const events=calendar(d,month(start,-12),end).filter(e=>!e.id.startsWith('credited@')&&(e.date>=start||e.kind==='expense'));
   const due=events.map(e=>({...e,date:e.kind==='expense'&&e.date<start?start:e.kind==='income'&&d.rules.some(r=>r.id===e.rule&&r.repeat==='quarterly')?addDays(e.date,s?.bonusDelay??0):e.date}));
-  const checkpoints=[goal.date,goal.latest].filter(date=>date>=start&&date<end).map(date=>addDays(date,1)).sort();
+  const checkpoints=[goal.date,goal.latest,...[goal.contractChangeDate,goal.familyMergeDate].filter((v):v is string=>!!v)].filter(date=>date>=start&&date<end).map(date=>addDays(date,1)).sort();
   const otBalances=new Map(accounts.map(a=>[a.id,goalValue(a,d.transactions)]));
+  const unpaidBcc=new Map(bccAccounts.filter(a=>a.liquidity==='term'&&a.maturity>=start&&a.opened&&a.maturity>a.opened)
+    .map(a=>[a.id,Math.max(0,accruedBccInterest(a,d.transactions,start)-(a.paidInterest??0))]));
+  const fixedPrincipal=new Map(bccAccounts.map(a=>[a.id,goalValue(a,d.transactions)]));
+  const ladderProduct=bccAccounts.filter(a=>a.liquidity==='term'&&a.nominal).sort((a,b)=>(b.nominal??0)-(a.nominal??0))[0];
+  const ladderRate=goal.futureBccRate??ladderProduct?.nominal??0;
+  const ladderMonths=goal.futureBccMonths??ladderProduct?.termMonths??3;
+  const minimumGain=goal.depositMinimumGain??100_000;
+  const termLots:{date:string;maturity:string;amount:number;rate:number}[]=[];
+  const termActions:{date:string;account:string;amount:number;action:string;maturity?:string}[]=[];
   const bccBalances=new Map(bccAccounts.map(a=>[a.id,goalValue(a,d.transactions)]));
   const otChoice=main;
   const bccChoice=[...bccAccounts].filter(a=>availableForGoal(a,goal.date)).sort((a,b)=>b.rate-a.rate)[0];
@@ -520,7 +546,7 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
         accounts.find(a=>a.id===row.account)?.owner.trim().toLocaleLowerCase('ru').replace(/\s+/g,' ')===owner);
       if(award){familyAwards.add(award.id);continue;}
       const id=`family-plan@${account.id}@${familyYear}`;
-      awards.push({id,account:account.id,year:Number(familyYear),date:`${Number(familyYear)+1}-04-01`,
+      awards.push({id,account:account.id,year:Number(familyYear),date:`${Number(familyYear)+1}-03-01`,
         eligible:account.eligible,credited:account.awarded,actual:0});
       familyAwards.add(id);
     }
@@ -549,13 +575,17 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
     const naturalEnd=month(first(date),1);
     const until=checkpoints.find(point=>point>date&&point<naturalEnd)??(naturalEnd>end?end:naturalEnd);
     const span=days(date,until);
+    const boundary=addDays(until,-1);
+    const contract=contractAt(boundary);
+    const down=purchaseDownPayment(goal,contract,(s?.price??100)/100);
     const monthFraction=span/days(first(date),naturalEnd);
     const closed=!!d.settings.closings?.[first(date)];
     const candidates=due.filter(e=>e.date>=date&&e.date<until);
     const period=first(date);
     const extra=policy?.monthlyExtra&&date===period?policy.monthlyExtra:0;
     const income=scaledIncome(candidates)+extra;
-    const datedBills=sum(candidates.filter(e=>e.kind==='expense').map(e=>remainingEvent(e,d.transactions)));
+    const billsFactor=policy?.billsFactor??1;
+    const datedBills=Math.round(sum(candidates.filter(e=>e.kind==='expense').map(e=>remainingEvent(e,d.transactions)))*billsFactor);
     const kaspi=sum(candidates.filter(e=>e.kind==='expense'&&d.debts.some(debt=>debt.id===e.rule&&debt.kaspiMode))
       .map(e=>remainingEvent(e,d.transactions)));
     const undatedBills=
@@ -566,12 +596,14 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
       const actual=categorySpent(d,c.id,date);
       return Math.max(0,Math.round(categoryBudget(d,c,date)*(s?.expenses??100)/100)-actual);
     }));
-    const expenses=datedBills+(closed?0:Math.round((undatedBills+living)*monthFraction));
+    const livingExpenses=closed?0:Math.round(living*monthFraction);
+    const expenses=datedBills+(closed?0:Math.round(undatedBills*billsFactor*monthFraction))+livingExpenses;
     let opEarned=0;
-    const otInterest=sum(accounts.map(a=>{
+    let otInterest=sum(accounts.map(a=>{
       const principal=otBalances.get(a.id)??0;
       const earned=otbasyYield(principal,a.rate*rateFactor,date,until);
       if(opAccounts.includes(a))opEarned+=earned;
+      if(a.id===main?.id)personalInterest+=earned;
       const accrued=(otAccrued.get(a.id)??0)+earned;
       if(until.endsWith('-01-01')){
         otBalances.set(a.id,principal+accrued);
@@ -580,19 +612,44 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
       return earned;
     }));
     const openingBcc=policy?new Map(bccBalances):null;
+    const settledBccAccounts=new Set<string>();
     let termTransfer=0;
     let maturingBcc=0;
-    const bccInterest=sum(bccAccounts.map(a=>{
+    let bccInterest=0;
+    let settledOriginalBcc=0;
+    const maturedLots:{date:string;amount:number}[]=[];
+    for(const lot of termLots.filter(lot=>lot.maturity>=date&&lot.maturity<until)){
+      const earned=depositYield(lot.amount,lot.rate,days(lot.date,lot.maturity));
+      liquid+=lot.amount+earned;
+      maturedLots.push({date:lot.maturity,amount:lot.amount+earned});
+      bcc-=lot.amount;
+      cumulativeInterest+=earned;
+      termActions.push({date:lot.maturity,account:ladderProduct!.id,amount:lot.amount+earned,action:'Окончание срочного размещения'});
+    }
+    bccInterest+=sum(bccAccounts.map(a=>{
       const principal=bccBalances.get(a.id)??0;
       const affected=a.id===decisionAccount?.id&&decision;
       const earningDays=!a.maturity||(!affected&&a.rollover)||a.liquidity==='liquid'?span:Math.max(0,Math.min(span,days(date,a.maturity)));
-      let earned=bccYield(a,principal,earningDays,rateFactor);
+      const fixed=unpaidBcc.has(a.id)&&date<=a.maturity;
+      let earned=bccYield(a,fixed?fixedPrincipal.get(a.id)??principal:principal,earningDays,rateFactor);
+      if(fixed&&date<=a.maturity&&a.maturity<until){
+        earned+=unpaidBcc.get(a.id)??0;
+        unpaidBcc.set(a.id,0);
+      }else if(fixed){
+        unpaidBcc.set(a.id,(unpaidBcc.get(a.id)??0)+earned);
+        earned=0;
+      }
       let total=principal+earned;
       if(a.maturity&&date<=a.maturity&&a.maturity<until&&!a.rollover&&(a.id!==decisionAccount?.id||decision?.renewalRate===undefined))maturingBcc+=total;
+      if(a.maturity&&date<=a.maturity&&a.maturity<until)
+        termActions.push({date:a.maturity,account:a.id,amount:total,action:'Окончание действующего вклада'});
       if(affected&&date<=a.maturity&&a.maturity<until&&otChoice){
         termTransfer=Math.round(total*Math.min(100,Math.max(0,decision.transferShare))/100);
         total-=termTransfer;
       }
+      if(affected&&decision.renewalRate!==undefined&&date<=month(a.maturity,decision.months)&&month(a.maturity,decision.months)<until)
+        termActions.push({date:month(a.maturity,decision.months),account:a.id,amount:total+depositYield(total,decision.renewalRate,
+          days(date>a.maturity?date:a.maturity,month(a.maturity,decision.months))),action:'Окончание переоткрытого вклада'});
       if(affected&&decision.renewalRate!==undefined&&a.maturity<until){
         const renewStart=date>a.maturity?date:a.maturity;
         const renewEnd=month(a.maturity,decision.months);
@@ -600,15 +657,25 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
         total+=renewalYield;
         earned+=renewalYield;
       }
+      const settlement=affected&&decision.renewalRate!==undefined?month(a.maturity,decision.months):a.maturity;
+      if(policy?.ladderShare&&settlement&&date<=settlement&&settlement<until){
+        maturedLots.push({date:settlement,amount:total});
+        liquid+=total;settledOriginalBcc+=total;settledBccAccounts.add(a.id);total=0;
+      }
       bccBalances.set(a.id,total);
       return earned;
     }));
     interest+=opEarned;
     otbasy+=otInterest;
-    bcc+=bccInterest-termTransfer;
+    bcc+=bccInterest-termTransfer-settledOriginalBcc;
     if(otChoice&&termTransfer){
       otBalances.set(otChoice.id,(otBalances.get(otChoice.id)??0)+termTransfer);
       otbasy+=termTransfer;
+      const earned=otbasyYield(termTransfer,otChoice.rate*rateFactor,decisionAccount!.maturity,until);
+      otInterest+=earned;interest+=earned;personalInterest+=earned;otbasy+=earned;
+      if(until.endsWith('-01-01'))otBalances.set(otChoice.id,(otBalances.get(otChoice.id)??0)+earned);
+      else otAccrued.set(otChoice.id,(otAccrued.get(otChoice.id)??0)+earned);
+      termActions.push({date:decisionAccount!.maturity,account:decisionAccount!.id,amount:termTransfer,action:'Перевод в Отбасы'});
     }
     cumulativeInterest+=bccInterest+otInterest;
     for(const award of awards.filter(x=>x.date>=date&&x.date<until&&!d.events.some(e=>e.id==='credited@'+x.id&&e.status==='received')&&accounts.some(a=>a.id===x.account))){
@@ -622,6 +689,16 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
       otbasy+=amount;
       otBalances.set(award.account,(otBalances.get(award.account)??0)+amount);
       cumulativeBonus+=amount;
+      if(amount){
+        const account=accounts.find(a=>a.id===award.account)!;
+        const earned=otbasyYield(amount,account.rate*rateFactor,award.date,until);
+        otInterest+=earned;otbasy+=earned;cumulativeInterest+=earned;
+        if(opAccounts.includes(account))interest+=earned;
+        if(account.id===main?.id)personalInterest+=earned;
+        const accrued=otAccrued.get(account.id)??0;
+        if(until.endsWith('-01-01'))otBalances.set(account.id,(otBalances.get(account.id)??0)+earned);
+        else otAccrued.set(account.id,accrued+earned);
+      }
     }
     const periodSales=sales.filter(sale=>sale.date>=date&&sale.date<until).flatMap(sale=>{
       const holding=marketBalances.get(sale.account)??0;
@@ -631,15 +708,16 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
     });
     const saleIncome=sum(periodSales.map(sale=>sale.amount));
     const market=Math.round(sum([...marketBalances.values()])*marketFactor);
-    const openingLiquidity=liquid;
+    const openingLiquidity=liquid-sum(maturedLots.map(lot=>lot.amount));
     liquid+=income+saleIncome-expenses;
-    const boundary=addDays(until,-1);
     const nearEvents=policy?due.filter(e=>e.date>=until&&e.date<addDays(until,16)):[];
     const firstIncome=nearEvents.filter(e=>e.kind==='income'&&remainingEvent(e,d.transactions)>0).map(e=>e.date).sort()[0];
     const nearEnd=firstIncome??addDays(until,16);
-    const liquidityBuffer=sum(nearEvents.filter(e=>e.kind==='expense'&&e.date<nearEnd).map(e=>remainingEvent(e,d.transactions)))+
+    const liquidityBuffer=Math.round(sum(nearEvents.filter(e=>e.kind==='expense'&&e.date<nearEnd).map(e=>remainingEvent(e,d.transactions)))*billsFactor)+
       (policy?sum(d.categories.map(c=>livingNeed(d,c,until,nearEnd))):0);
-    const save=closed?0:Math.max(0,liquid-liquidityBuffer);
+    const pendingLaterSavings=policy?sum(d.plans.filter(p=>p.status==='accepted'&&p.date>=until).flatMap(p=>
+      p.items.filter(item=>['bcc','otbasy','reserve'].includes(item.group)).map(pendingPlanAmount))):0;
+    const save=closed?0:Math.max(0,liquid-liquidityBuffer-pendingLaterSavings);
     const remainingPeriods=Math.max(1,planningMonths(date,goal.date));
     const accepted=d.plans.filter(p=>p.status==='accepted'&&(policy?p.date<until:
       (p.date<date&&date===start)||(p.date>=date&&p.date<until))).flatMap(p=>p.items);
@@ -651,6 +729,11 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
     liquid-=toReserve;
     let available=save-toReserve;
     const explicit=d.settings.monthlySavingPlan?.[period];
+    const availableOn=(at:string)=>Math.max(0,openingLiquidity+extra+
+      scaledIncome(candidates.filter(event=>event.date<=at))+sum(periodSales.filter(sale=>sale.date<=at).map(sale=>sale.amount))+sum(maturedLots.filter(lot=>lot.date<=at).map(lot=>lot.amount))-
+      expenses-liquidityBuffer-pendingLaterSavings-toReserve);
+    const fundingDays=[...new Set([date,...candidates.filter(e=>e.kind==='income').map(e=>e.date),...periodSales.map(e=>e.date),...maturedLots.map(lot=>lot.date),boundary])].sort();
+    let committed=0;
     const credit=(account:Account,value:number,reason?:string)=>{
       const earlyTermFunding=policy&&account.kind==='bcc'&&account.liquidity==='term'&&account.maturity<until;
       // The month may include income received after the deposit closes.
@@ -664,7 +747,26 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
       balances.set(account.id,(balances.get(account.id)??0)+amount);
       if(account.kind==='otbasy')otbasy+=amount;else bcc+=amount;
       available-=amount;liquid-=amount;
-      deposits.push(policy?{date:earlyTermFunding?addDays(account.maturity,-1):date,account:account.id,amount,reason}:{date,account:account.id,amount});
+      if(policy&&account.kind==='otbasy'){
+        let left=amount;
+        for(const at of fundingDays){
+          const part=at===boundary?left:Math.min(left,Math.max(0,availableOn(at)-committed));
+          if(!part)continue;
+          committed+=part;left-=part;
+          deposits.push({date:at,account:account.id,amount:part,reason});
+          const earned=otbasyYield(part,account.rate*rateFactor,at,until);
+          otInterest+=earned;otbasy+=earned;cumulativeInterest+=earned;
+          if(opAccounts.includes(account))interest+=earned;
+        if(account.id===main?.id)personalInterest+=earned;
+          if(until.endsWith('-01-01'))balances.set(account.id,(balances.get(account.id)??0)+earned);
+          else otAccrued.set(account.id,(otAccrued.get(account.id)??0)+earned);
+          if(!left)break;
+        }
+      }else{
+        committed+=amount;
+        deposits.push({date:policy?(earlyTermFunding?addDays(account.maturity,-1):boundary):date,account:account.id,amount,...(policy?{reason}:{})});
+        if(fixedPrincipal.has(account.id))fixedPrincipal.set(account.id,(fixedPrincipal.get(account.id)??0)+amount);
+      }
       return amount;
     };
     const planningDate=policy&&until>addDays(goal.date,1)
@@ -715,10 +817,12 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
           const premiumLimit=Math.max(0,Math.floor(before*0.9)-(before-available));
           if(room*0.2+bankReturn>bccReturn)credit(account,Math.min(room,premiumLimit),account.opened?'Для госпремии · начисление зависит от банка':'Открыть вклад для госпремии');
         }
-        if(crossingTerm&&decision.renewalRate!==undefined&&decision.topup&&availableDeposit(decisionAccount,planningDate)){
-          const amount=credit(decisionAccount,decision.topup,'Условное пополнение нового вклада');
+        if(crossingTerm&&decision.renewalRate!==undefined&&availableDeposit(decisionAccount,planningDate)){
+          const amount=credit(decisionAccount,decision.topup??0,'Условное пополнение нового вклада');
           const item=deposits.at(-1);
           if(amount&&item)item.date=decisionAccount.maturity;
+          if(decisionAccount.maturity)termActions.push({date:decisionAccount.maturity,account:decisionAccount.id,
+            maturity:month(decisionAccount.maturity,decision.months),amount:(bccBalances.get(decisionAccount.id)??0),action:'Условное переоткрытие БЦК'});
         }
         const projected=sum(opAccounts.map(a=>otbasyYield(otBalances.get(a.id)??0,a.rate*rateFactor,until,planningDate)));
         const gap=Math.max(0,contract*requestedOp/1000-interest-projected);
@@ -729,6 +833,17 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
         const otAllocation=policy.allOtbasy?available:policy.fixedOtbasy!==undefined
           ? Math.max(0,policy.fixedOtbasy-assigned) : Math.min(share,cap);
         if(otChoice)credit(otChoice,otAllocation,'Пополнение Отбасы из доступного остатка');
+        if(ladderProduct&&policy.ladderShare&&ladderRate>otRate){
+          for(const at of fundingDays){
+            const maturity=month(at,ladderMonths);
+            const amount=Math.min(available,Math.floor(Math.max(0,availableOn(at)-committed)*policy.ladderShare/100));
+            if(maturity>planningDate||!amount||depositYield(amount,ladderRate-otRate,days(at,maturity))<minimumGain)continue;
+            termLots.push({date:at,maturity,amount,rate:ladderRate});
+            termActions.push({date:at,account:ladderProduct.id,maturity,amount,action:'Сценарное срочное размещение'});
+            deposits.push({date:at,account:ladderProduct.id,amount,reason:'Сценарный вклад до '+maturity});
+            bcc+=amount;available-=amount;liquid-=amount;committed+=amount;
+          }
+        }
         if(bestBcc&&!policy.noBccFunding)credit(bestBcc,available,'Выше доходность, средства доступны к сроку сделки');
       }else if(!policy){
         const projected=sum(opAccounts.map(a=>otbasyYield(otBalances.get(a.id)??0,a.rate*rateFactor,until,goal.date)));
@@ -746,31 +861,34 @@ export function forecast(d:Data,goal:Goal,start:string,s?:Scenario,policy?:Savin
       bccBalances.set(a.id,principal-withdrawal);
       bcc-=withdrawal;liquid+=withdrawal;
     }
-    const locked=sum(bccAccounts.filter(a=>!availableDeposit(a,boundary)).map(a=>bccBalances.get(a.id)??0));
-    const op=score(interest,contract);
+    const locked=sum(termLots.filter(lot=>lot.maturity>boundary).map(lot=>lot.amount))+sum(bccAccounts.filter(a=>!availableDeposit(a,boundary)).map(a=>bccBalances.get(a.id)??0));
+    const familyOp=score(interest,contract);
+    const personalOp=score(personalInterest,contract);
+    const op=familyAccount&&goal.familyMergeDate&&boundary<goal.familyMergeDate?personalOp:familyOp;
     const datedLiquidity=(check:string)=>{
       const through=candidates.filter(e=>e.date<=check);
-      const bccFunds=sum(bccAccounts.filter(a=>availableDeposit(a,check)).map(a=>
+      const bccFunds=sum(bccAccounts.filter(a=>!settledBccAccounts.has(a.id)&&availableDeposit(a,check)).map(a=>
         Math.max(0,(openingBcc?.get(a.id)??0)-(a.id===decisionAccount?.id&&check>=a.maturity?termTransfer:0))));
       const proceeds=sum(periodSales.filter(sale=>sale.date<=check).map(sale=>sale.amount));
-      const livingThrough=closed?0:Math.round((undatedBills+living)*days(date,addDays(check,1))/days(period,naturalEnd));
-      return openingLiquidity+bccFunds+scaledIncome(through)+extra+proceeds-livingThrough-
-        sum(through.filter(e=>e.kind==='expense').map(e=>remainingEvent(e,d.transactions)));
+      const livingThrough=closed?0:Math.round((undatedBills*billsFactor+living)*days(date,addDays(check,1))/days(period,naturalEnd));
+      return openingLiquidity+bccFunds+scaledIncome(through)+extra+proceeds+sum(maturedLots.filter(lot=>lot.date<=check).map(lot=>lot.amount))-livingThrough-
+        Math.round(sum(through.filter(e=>e.kind==='expense').map(e=>remainingEvent(e,d.transactions)))*billsFactor);
     };
-    const cashFloor=policy?Math.min(liquid,openingLiquidity+extra+sum(bccAccounts.filter(a=>availableDeposit(a,date))
+    const cashFloor=policy?Math.min(liquid,openingLiquidity+extra+sum(bccAccounts.filter(a=>!settledBccAccounts.has(a.id)&&availableDeposit(a,date))
       .map(a=>openingBcc?.get(a.id)??0)),...[...new Set([...candidates.map(e=>e.date),boundary])].map(datedLiquidity)):liquid;
-    const availableDown=Math.max(0,otbasy+Math.max(0,bcc-locked)+liquid);
+    const unavailableFamily=familyAccount&&(policy?.noFamilyMerge||goal.familyMergeDate&&boundary<goal.familyMergeDate)?(otBalances.get(familyAccount.id)??0)+(otAccrued.get(familyAccount.id)??0):0;
+    const availableDown=Math.max(0,otbasy-unavailableFamily+Math.max(0,bcc-locked)+liquid);
     const transferable=Math.min(availableDown,Math.max(0,bcc-locked)+Math.max(0,liquid));
-    const otbasyAtDeal=otbasy+transferable;
+    const otbasyAtDeal=otbasy-unavailableFamily+transferable;
     const deficit=Math.max(0,down-availableDown)+Math.max(0,goal.reserve-reserves);
     const funded=deficit===0&&(!policy||cashFloor>=0)&&otbasyAtDeal>=down&&accounts.length>0&&contract>0;
     if(!bankReady&&funded&&op>=targetScore)bankReady=boundary;
     if(!reached&&funded&&op>=(policy?requestedOp:targetScore))reached=boundary;
-    rows.push({date:boundary,income,saleIncome,openingLiquidity,maturingBcc,termTransfer,expenses,kaspi,otInterest,otbasy,bcc,reserves,op,deficit,interest:cumulativeInterest,bonus:cumulativeBonus,capital:otbasy+bcc+reserves+market+liquid+goalExcluded,
-      savings:otbasy+Math.max(0,bcc-locked)+reserves+liquid,target:down+goal.reserve,liquid,cashFloor,availableDown,availableBcc:Math.max(0,bcc-locked),debt:sum(debtSchedules.map(({table,current})=>table.filter(p=>p.date<until).at(-1)?.remaining??current.balance))});
+    rows.push({date:boundary,income,saleIncome,openingLiquidity,maturingBcc,termTransfer,expenses,livingExpenses,kaspi,otInterest,otbasy,bcc,reserves,op,personalOp,familyOp,deficit,interest:cumulativeInterest,bonus:cumulativeBonus,capital:otbasy+bcc+reserves+market+liquid+goalExcluded,
+      savings:availableDown+reserves,target:down+goal.reserve,liquid,cashFloor,availableDown,availableBcc:Math.max(0,bcc-locked),debt:sum(debtSchedules.map(({table,current})=>table.filter(p=>p.date<until).at(-1)?.remaining??current.balance))});
     date=until;
   }
-  return {rows,deposits,reached,bankReady,startingCapital,familyConditional:!!familyAccount&&(!goal.familyPremiumConfirmed||!goal.familyMergeConfirmed),managed:!!policy,deadline:rows.find(r=>r.date>=goal.date),
+  return {rows,deposits,termActions,reached,bankReady,startingCapital,familyConditional:!!familyAccount&&(!goal.familyPremiumConfirmed||!goal.familyMergeConfirmed),managed:!!policy,deadline:rows.find(r=>r.date>=goal.date),
     latest:rows.find(r=>r.date>=goal.latest)};
 }
 
@@ -826,9 +944,9 @@ export function optimizeSavings(d:Data,goal:Goal,date:string,scenario?:Scenario,
   const basis=scenario??{id:'base',name:'Базовый',income:100,expenses:100,rates:100,market:100,price:100,bonusDelay:0,otbasyShare:0};
   const otbasy=new Set(d.accounts.filter(account=>account.kind==='otbasy').map(account=>account.id));
   const candidates=new Map<number,ReturnType<typeof run>>();
-  function run(share:number,termDecision?:SavingsPolicy['termDecision'],noBccFunding=false){
+  function run(share:number,termDecision?:SavingsPolicy['termDecision'],noBccFunding=false,ladderShare?:number){
     const model={...basis,otbasyShare:share};
-    const estimate=forecast(d,goal,date,model,{...basePolicy,allOtbasy:share===100,conditionalBonus:true,termDecision,noBccFunding});
+    const estimate=forecast(d,goal,date,model,{...basePolicy,allOtbasy:share===100,conditionalBonus:true,termDecision,noBccFunding,ladderShare});
     const end=estimate.deadline;
     const through=estimate.rows.filter(row=>row.date<=(estimate.reached||goal.date));
     const liquidity=Math.max(0,-Math.min(0,...through.map(row=>row.cashFloor)));
@@ -862,16 +980,17 @@ export function optimizeSavings(d:Data,goal:Goal,date:string,scenario?:Scenario,
   const baselineRenewals:ReturnType<typeof run>[]=[];
   for(const account of d.accounts.filter(a=>a.kind==='bcc'&&goalShare(a)>0&&goalPurpose(a)==='down'&&a.liquidity!=='liquid'&&a.maturity>=date&&a.maturity<=goal.latest)){
     const maturity=account.maturity;
-    const months=account.termMonths||3;
+    const months=goal.futureBccMonths??account.termMonths??3;
     if(d.settings.monthlySavingPlan?.[first(maturity)])continue;
     if(primaryOtbasy(d.accounts))for(const transferShare of [50,100])baselineRenewals.push(run(100,{account:account.id,transferShare,months},true));
-    if(!account.nominal||month(maturity,months)>goal.latest)continue;
+    const renewalRate=goal.futureBccRate??account.nominal;
+    if(!renewalRate||month(maturity,months)>goal.latest)continue;
     for(const seed of [...new Map([...baseline.slice(0,3),candidates.get(100)!].map(row=>[row.share,row])).values()]){
       const budget=sum(seed.estimate.deposits.filter(row=>first(row.date)===first(maturity)&&otbasy.has(row.account)).map(row=>row.amount));
-      const term={account:account.id,transferShare:0,renewalRate:account.nominal,months};
+      const term={account:account.id,transferShare:0,renewalRate,months};
       const evaluate=(topup:number)=>{
         const candidate=run(seed.share,{...term,topup});
-        if(!topup||candidate.estimate.deposits.some(row=>row.date===maturity&&row.account===account.id&&row.amount===topup&&row.reason==='Условное пополнение нового вклада'))baselineRenewals.push(candidate);
+        if(!topup||depositYield(topup,renewalRate-(primaryOtbasy(d.accounts)?.rate??0),days(maturity,month(maturity,months)))>=(goal.depositMinimumGain??100_000)&&candidate.estimate.deposits.some(row=>row.date===maturity&&row.account===account.id&&row.amount===topup&&row.reason==='Условное пополнение нового вклада'))baselineRenewals.push(candidate);
         return !!candidate.estimate.reached&&candidate.estimate.reached<=(seed.estimate.reached||goal.latest)&&candidate.liquidity===0;
       };
       evaluate(0);
@@ -884,8 +1003,13 @@ export function optimizeSavings(d:Data,goal:Goal,date:string,scenario?:Scenario,
       if(budget>=50_000_000)evaluate(50_000_000);
     }
   }
-  const ranked=[...baseline,...baselineRenewals].sort(rank);
-  return {...ranked[0],candidates:[...baseline,...baselineRenewals].sort((a,b)=>a.share-b.share)};
+  const ladderCandidates=!basePolicy.singleTermOnly&&d.accounts.some(a=>a.kind==='bcc'&&a.nominal)?
+    [...new Set([...baseline.slice(0,3).map(row=>row.share),35,65,90])].flatMap(seed=>
+      [30,70,100].map(share=>run(seed,undefined,true,share))):[];
+  const combined=(basePolicy.singleTermOnly?[]:baselineRenewals).filter(row=>row.termDecision?.renewalRate!==undefined).sort(rank).slice(0,2)
+    .map(row=>run(row.share,row.termDecision,true,100));
+  const ranked=[...baseline,...baselineRenewals,...ladderCandidates,...combined].sort(rank);
+  return {...ranked[0],candidates:[...baseline,...baselineRenewals,...ladderCandidates,...combined].sort((a,b)=>a.share-b.share)};
 }
 
 export function marketBasis(account:Account,entries:Entry[]){

@@ -4,7 +4,7 @@ import {useState,type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
 import {capitalHistory} from '../lib/analytics-view';
 import {monthlyReport} from '../lib/cashflow';
-import {calendar,categoryBudget,categorySpent,downPayment,effectiveDebt,first,goalHoldings,loanScore,month,remainingEvent,sum,type Data,type Goal,type forecast} from '../lib/finance';
+import {calendar,categoryBudget,categorySpent,purchaseDownPayment,primaryOtbasy,effectiveDebt,first,goalHoldings,loanScore,month,remainingEvent,sum,type Data,type Goal,type forecast} from '../lib/finance';
 import {nextMonthPlan} from '../lib/month-plan';
 import {dayLabel} from './dashboard';
 import {Amount,SectionHeading} from './ui/finance';
@@ -29,7 +29,7 @@ export function AnalyticsOverview({data,day,goal,projection,scenario}:{data:Data
   };
   const currentLoad=debtExpense(first(day));
   const nextLoad=debtExpense(nextPeriod);
-  const target=goal?downPayment(goal)+goal.reserve:undefined;
+  const target=goal?purchaseDownPayment(goal,primaryOtbasy(data.accounts)?.contract??0)+goal.reserve:undefined;
   const progress=goal?goalHoldings(data,{...goal,date:day}).total:0;
   const opGap=goal&&projection?.deadline?Math.max(0,loanScore(goal)+goal.buffer-projection.deadline.op):0;
   const targetDate=projection?.reached??'';

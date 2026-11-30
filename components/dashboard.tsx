@@ -1,7 +1,7 @@
 'use client';
 import {Amount,Disclosure,FinancialRow,PaymentRow,Progress,SectionHeading,Status,forecastMoney} from './ui/finance';
 import {Activity,ArrowDownLeft,ArrowLeftRight,ArrowUpRight,ChevronLeft,ChevronRight,Landmark,ShieldCheck,ShoppingBag,Wallet} from 'lucide-react';
-import {addDays,balance,calendar,cash,reserved,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event,type Goal} from '../lib/finance';
+import {addDays,balance,calendar,cash,reserved,dailyBudget,depositTransfers,purchaseDownPayment,primaryOtbasy,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event,type Goal} from '../lib/finance';
 import {safeEnvelopeSpending} from '../lib/envelopes';
 import {nextMonthPlan} from '../lib/month-plan';
 import {Button} from './ui/button';
@@ -33,7 +33,7 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
   const spending=dailyBudget(d,date);
   const safe=safeEnvelopeSpending(d,date,spending);
   const holdings=goal?goalHoldings(d,{...goal,date}):null;
-  const target=goal?downPayment(goal)+goal.reserve:0;
+  const target=goal?purchaseDownPayment(goal,primaryOtbasy(d.accounts)?.contract??0)+goal.reserve:0;
   const goalPercent=target>0?Math.max(0,Math.min(100,(holdings?.total??0)/target*100)):0;
   const capitalSlices=capitalKinds.map(([kind,label],index)=>({
     id:kind,label,color:chartColors[index],
