@@ -115,6 +115,7 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask,edit,strategi
       <p className="goal-note">Рынок в цели {money(holdings.market)} · депозиты в цели {money(holdings.otbasy+holdings.bcc)} · денежные счета {money(cash(data))}, из них выделено для цели {money(holdings.cashForGoal)}.</p>
       {main&&<p className="goal-note">Фактический ОП {main.scoreDate?'по сверке на '+dateLabel(main.scoreDate):'из записи без даты сверки'} · действующая договорная сумма {money(main.contract)}.</p>}
     </section>
+    {estimate.familyConditional&&<p className="goal-note">Семейный прогноз условный до подтверждения права на госпремию и условий объединения. Плановые взносы и премии не входят в фактический капитал.</p>}
     {recommendations.length>0&&<section className="card goal-section">
       <SectionHeading title="Что поможет приблизить покупку"/>
       <ul className="goal-actions">{recommendations.map(item=><li key={item.title}><strong>{item.title}</strong><p>{item.detail}</p></li>)}</ul>

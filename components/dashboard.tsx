@@ -140,7 +140,7 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
   const deadlineOp=prediction?.deadline?.op;
   const awards=governmentAwards(data);
   const reasons=(accountId:string,amount:number)=>{
-    if(saved?.[accountId]!==undefined)return 'Ручное закрепление';
+    if(saved?.[accountId]!==undefined&&!(goal?.familyPackage&&accountId===goal.familyAccount))return 'Ручное закрепление';
     const projected=(prediction?.deposits??[]).filter(row=>row.account===accountId&&first(row.date)===period);
     if(projected.length)return [...new Set(projected.map(row=>row.reason).filter(Boolean))].join(' · ');
     const account=data.accounts.find(row=>row.id===accountId);
@@ -197,6 +197,7 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
       </div>)}
     </section>
     {deposits.length>0&&<section className="month-allocation"><SectionHeading title="Куда направить деньги"/>
+      {prediction?.familyConditional&&<p className="month-saving-note">Семейный план · подтвердите право на госпремию и объединение вкладов в банке.</p>}
       {deadlineOp!==undefined&&goal&&<p className="month-saving-note">Прогноз покупки с запасом · {dayLabel(prediction?.reached??'')}. ОП на {shortDate(goal.date)} {goal.date.slice(0,4)} — {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})}.
         {prediction?.latest&&goal.latest!==goal.date&&<> На {shortDate(goal.latest)} {goal.latest.slice(0,4)} — {prediction.latest.op.toLocaleString('ru-KZ',{maximumFractionDigits:2})}.</>}
         {prediction?.bankReady&&prediction.bankReady!==prediction.reached&&<> По минимальному порогу при выполнении остальных условий — {dayLabel(prediction.bankReady)}.</>}

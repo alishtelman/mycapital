@@ -7,7 +7,7 @@ import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bell,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Coins,History,House,LayoutGrid,LogOut,Menu,Moon,Plus,Settings,ShieldCheck,ShoppingBag,Sparkles,Sun,Target,Wallet} from 'lucide-react';
 import demo from '../lib/demo.json';
-import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,regressedOtbasySnapshots,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
+import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,goalValue,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,regressedOtbasySnapshots,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
 import {closedPeriodAvailability,closePaidExpense,detachExpense,monthlyReport,paymentState,reminders,trimPaymentReserves,withPaymentReserves} from '../lib/cashflow';
 import {MonthReport,Notifications,PurchaseCheck} from './cashflow';
 import {datedHistory} from '../lib/analytics-view';
@@ -219,6 +219,9 @@ export function Workspace(){
   function edit(entity:Entity,existing?:Record<string,Value>){
     const form=editor(entity,data,existing);
     M({title:titles[entity],...form,submit:v=>{
+      if(entity==='goals'&&v.familyPackage&&(!v.familyAccount||!v.familyMonth||Number(v.familyContribution)<=0)){
+        N('Для семейного пакета выберите вклад супруги, месяц и сумму взноса.');return;
+      }
       const previous=data[entity] as unknown as Record<string,Value>[];
       const account=entity==='accounts'?data.accounts.find(row=>row.id===v.id):undefined;
       if(account?.kind==='otbasy'&&account.scoreDate&&v.kind==='otbasy'&&String(v.scoreDate??'')<account.scoreDate){N('Укажите дату сверки не раньше сохранённой.');return;}
@@ -422,15 +425,20 @@ export function Workspace(){
       }});
   }
   function configureGoalAccount(account:Account){
-    M({title:'Доля в цели · '+account.name,fields:[f('share','Доля средств в цели, %','number'),
+    const cashAccount=account.kind==='cash';
+    M({title:'Назначение для цели · '+account.name,fields:[cashAccount?f('amount','Сумма из текущего остатка, ₸','money'):f('share','Доля средств в цели, %','number'),
       s('purpose','Назначение',[['down','Первоначальный взнос'],['cushion','Финансовая подушка']])],
-      initial:{share:goalShare(account),purpose:goalPurpose(account)},
-      actions:<p>Укажите 0%, чтобы исключить счёт. Рыночные активы станут доступны для взноса или подушки после продажи.</p>,
+      initial:{amount:goalValue(account,data.transactions),share:goalShare(account),purpose:goalPurpose(account)},
+      actions:<p>Назначение сохраняется без банковского перевода. Оно не меняет остаток счёта и историю операций.</p>,
       submit:v=>{
         const share=Number(v.share);
-        if(share<0||share>100){N('Укажите долю от 0 до 100%.');return;}
+        const amount=Number(v.amount);
+        if(cashAccount&&(amount<0||amount>balance(account,data.transactions))){N('Укажите сумму в пределах остатка счёта.');return;}
+        if(!cashAccount&&(share<0||share>100)){N('Укажите долю от 0 до 100%.');return;}
         const goalPurpose=v.purpose==='cushion'?'cushion':'down';
-        void persist({...data,accounts:setRow(data.accounts,{...account,goalIncluded:share>0,goalShare:share,goalPurpose})},'Назначение обновлено').then(ok=>{if(ok)M(null);});
+        const updated:Account={...account,goalIncluded:cashAccount?amount>0:share>0,goalShare:cashAccount?(amount>0?100:0):share,
+          goalAmount:cashAccount?amount:undefined,goalPurpose};
+        void persist({...data,accounts:setRow(data.accounts,updated)},'Назначение обновлено').then(ok=>{if(ok)M(null);});
       }});
   }
   function recordHistory(existing?:Entry){
@@ -1156,7 +1164,7 @@ export function Workspace(){
                 {data.settings.plannedSales?.filter(sale=>sale.account===a.id&&!data.transactions.some(t=>t.plannedSale===sale.id)).map(sale=>
                   <Button key={sale.id} variant="outline" onClick={()=>operation('sale',undefined,undefined,undefined,{from:a.id,name:'Продажа · '+a.name,sold:sale.value,amount:sale.proceeds,plannedSale:sale.id})}>Подтвердить продажу · {shortDate(sale.date)}</Button>)}
               </div>}
-              <div className="quick"><Button variant="outline" onClick={()=>configureGoalAccount(a)}>Доля в цели · {goalShare(a)}%</Button><Button variant="outline" onClick={()=>edit('accounts',a)}>Изменить</Button><Button variant="ghost" onClick={()=>valuation(a)}>{a.kind==='market'?'Переоценка':'Сверить баланс'}</Button><Button variant="ghost" onClick={()=>{setAccountHistory(a.id);go('history');}}>Операции</Button></div>
+              <div className="quick"><Button variant="outline" onClick={()=>configureGoalAccount(a)}>{a.kind==='cash'?'Назначить для цели · '+money(goalValue(a,data.transactions)):'Доля в цели · '+goalShare(a)+'%'}</Button><Button variant="outline" onClick={()=>edit('accounts',a)}>Изменить</Button><Button variant="ghost" onClick={()=>valuation(a)}>{a.kind==='market'?'Переоценка':'Сверить баланс'}</Button><Button variant="ghost" onClick={()=>{setAccountHistory(a.id);go('history');}}>Операции</Button></div>
             </AccountCard>;
           })}</div>
           {!data.accounts.length&&<Blank>Добавьте счёт или загрузите начальный профиль в настройках.</Blank>}

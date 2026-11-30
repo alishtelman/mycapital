@@ -319,3 +319,32 @@ test('пополнение после даты сверки начинает п�
   const result=opInterestAt(deposit,[transfer],'2026-12-21');
   assert.equal(result,tenge(10_000)+5_556+11_111);
 });
+
+test('семейный взнос обязателен для всех стратегий, включая пустой вклад и старое закрепление',()=>{
+  const data=fixture();
+  data.accounts[2]={...data.accounts[2],opening:0,opened:''};
+  data.settings.mrp['2026']=tenge(4_325);
+  data.settings.monthlySavingPlan={'2026-12-01':{ot:tenge(1_500_000),wife:0}};
+  const configured={...goal,familyPackage:true,familyAccount:'wife',familyMonth:'2026-12-01',familyContribution:tenge(865_000)};
+  const result=automaticSavings(data,configured,today,scenario);
+  for(const {estimate} of [result.active,...result.profiles.map(row=>row.plan)]){
+    assert.deepEqual(estimate.deposits.filter(row=>row.account==='wife').map(row=>row.amount),[tenge(865_000)]);
+    assert.equal(estimate.familyConditional,true);
+    assert.equal(estimate.rows[0].bonus,0);
+    assert.equal(estimate.deadline?.bonus,tenge(346_000));
+  }
+  assert.equal(data.accounts[2].opening,0);
+  assert.equal(data.transactions.length,0);
+});
+
+test('частичный фактический взнос вычитается из семейного плана и не уменьшает расчёт премии',()=>{
+  const data=fixture();
+  data.accounts[2]={...data.accounts[2],opening:0,opened:''};
+  data.settings.mrp['2026']=tenge(4_325);
+  data.transactions.push({id:'family-transfer',name:'Взнос супруге',kind:'transfer',from:'cash',to:'wife',
+    date:today,amount:tenge(300_000),category:'',event:'',reservation:'',sold:0});
+  const configured={...goal,familyPackage:true,familyAccount:'wife',familyMonth:today,familyContribution:tenge(865_000)};
+  const result=forecast(data,configured,today,scenario,{allOtbasy:true,conditionalBonus:true});
+  assert.equal(result.deposits.find(row=>row.account==='wife')?.amount,tenge(565_000));
+  assert.equal(result.deadline?.bonus,tenge(346_000));
+});
