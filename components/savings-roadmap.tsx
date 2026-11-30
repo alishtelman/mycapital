@@ -2,7 +2,7 @@
 
 import {useMemo,useState} from 'react';
 import {balance,governmentAwards,loanScore,money,month,nextBccMaturity,type Data,type Goal} from '../lib/finance';
-import {compareRiskProfiles,compareSavingsRisks,compareSavingsContracts,compareSavingsStrategies,monthlySavingsRows,renewalEstimates,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
+import {compareSavingsRisks,compareSavingsContracts,compareSavingsStrategies,monthlySavingsRows,renewalEstimates,savingsPlanCsv,savingsActions,savingsCorrections,savingsSensitivity,type SavingsOptimization} from '../lib/savings-plan';
 import {dayLabel,shortDate} from './dashboard';
 import {Button} from './ui/button';
 import {Amount,Blank,Disclosure,FinancialRow,SectionHeading,Status} from './ui/finance';
@@ -13,7 +13,6 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
   const [showStrategies,setShowStrategies]=useState(false);
   const strategies=useMemo(()=>showStrategies?compareSavingsStrategies(data,goal,day,optimized):[],
     [data,day,goal,optimized,showStrategies]);
-  const riskProfiles=useMemo(()=>showStrategies?compareRiskProfiles(data,goal,day,optimized):[],[data,goal,day,optimized,showStrategies]);
   const risks=useMemo(()=>showStrategies?compareSavingsRisks(data,goal,day,optimized.model):[],[data,goal,day,optimized.model,showStrategies]);
   const contracts=useMemo(()=>showStrategies?compareSavingsContracts(data,goal,day,optimized.model):[],
     [data,day,goal,optimized.model,showStrategies]);
@@ -79,15 +78,6 @@ export function SavingsRoadmap({data,goal,day,optimized,updateTask}:{data:Data;g
     <Disclosure summary="Сравнить стратегии накоплений">
       <p>Варианты продажи используют текущую оценку за вычетом указанной комиссии. Это сравнение не создаёт операций и не меняет ваш план.</p>
       {!showStrategies&&<Button variant="outline" onClick={()=>setShowStrategies(true)}>Рассчитать стратегии</Button>}
-      {riskProfiles.map(({id,name,target,plan})=><Disclosure key={id}
-        summary={`${name}${id==='balanced'?' · основной план':''} · ОП от ${target.toFixed(2)} · ${dateLabel(plan.estimate.reached)}`}>
-        <p>ОП к желаемой дате {plan.end?.op.toFixed(2)??'—'} · доход по вкладам {money(plan.end?.interest??0)} · разрыв {money(plan.end?.deficit??0)}.</p>
-        {monthlySavingsRows(data,plan,month(day,3)).filter(row=>row.period>=day.slice(0,7)+'-01').map(row=><div key={row.period}>
-          <h3>{dayLabel(row.period)}</h3>
-          {row.deposits.map(deposit=><FinancialRow key={deposit.id} name={deposit.name} value={money(deposit.amount)}/>)}
-          <FinancialRow name="Досрочное погашение" detail="Базовый сценарий сохраняет график рассрочек" value={money(0)}/>
-        </div>)}
-      </Disclosure>)}
       {strategies.map(({id,name,estimate})=>{
         const at=estimate.deadline;
         return <Disclosure key={id} summary={<>{name} · {dateLabel(estimate.reached)}</>}>

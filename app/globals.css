@@ -331,3 +331,9 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 }
 
 .form-grid :is(input:not([type=checkbox]),select,textarea), .workspace select,.button.secondary{border-color:var(--control-line)}
+
+.strategy-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:var(--space-3);margin-block:var(--space-3)}
+.strategy-card{display:flex;flex-direction:column;min-width:0;gap:var(--space-2)}
+.strategy-card :is(h3,p,dl){margin:0}
+.strategy-card>.button{margin-top:auto;align-self:flex-start;white-space:normal;text-align:start}
+.strategy-amount{display:contents}

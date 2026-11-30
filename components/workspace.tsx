@@ -7,7 +7,7 @@ import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bell,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Coins,History,House,LayoutGrid,LogOut,Menu,Moon,Plus,Settings,ShieldCheck,ShoppingBag,Sparkles,Sun,Target,Wallet} from 'lucide-react';
 import demo from '../lib/demo.json';
-import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule} from '../lib/finance';
+import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,livingReserve,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
 import {closedPeriodAvailability,closePaidExpense,detachExpense,monthlyReport,paymentState,reminders,trimPaymentReserves,withPaymentReserves} from '../lib/cashflow';
 import {MonthReport,Notifications,PurchaseCheck} from './cashflow';
 import {datedHistory} from '../lib/analytics-view';
@@ -20,7 +20,8 @@ import {KaspiSchedule} from './kaspi-schedule';
 import {paymentCalendarEvents,paymentGroups,preferredWorkspace} from '../lib/workspace-view';
 import {dataSchema} from '../lib/schema';
 import {Dashboard,MonthScreen,dayLabel,kinds,shortDate} from './dashboard';
-import {compareMonthlyRiskProfiles} from '../lib/savings-plan';
+import {applySavingsStrategy,automaticSavings} from '../lib/savings-plan';
+import {SavingsStrategyCards} from './savings-strategy-cards';
 import {DepositPreview} from './deposit-preview';
 import {InstallmentPositions} from './installment-positions';
 import {selectInstallmentPositions,simulateInstallmentPayoff} from '../lib/installment-positions';
@@ -628,7 +629,12 @@ export function Workspace(){
   }
   const goal=data.goals.find(g=>!g.completed);
   const activeScenario=data.scenarios.find(x=>x.id===scenario)??data.scenarios[0];
-  const savingsOptimization=useMemo(()=>goal?optimizeSavings(data,goal,day,activeScenario):null,[data,goal,day,activeScenario]);
+  const planning=useMemo(()=>goal?automaticSavings(data,goal,day,activeScenario):null,[data,goal,day,activeScenario]);
+  const savingsOptimization=planning?.active??null;
+  const forecastGoal=planning?.activeGoal??goal;
+  function activateStrategy(strategy:SavingsStrategy){
+    void persist(applySavingsStrategy(data,day,strategy),'Стратегия применена ко всем будущим месяцам');
+  }
   const currentForecast=savingsOptimization?.estimate??null;
   function openMonthPayment(row:ReturnType<typeof nextMonthPlan>['obligations'][number],period:string){
     if(row.source==='event'){
@@ -657,30 +663,13 @@ export function Workspace(){
   function editNextMonthPlan(period:string){
     const plan=nextMonthPlan(data,day,currentForecast,period);
     const existing=data.settings.monthlySavingPlan?.[plan.period];
-    const profiles=goal&&period>=first(day)?compareMonthlyRiskProfiles(data,goal,day,period,activeScenario):[];
-    function show(selected?:typeof profiles[number]){
-      M({title:'Пополнения на '+dayLabel(plan.period),fields:plan.savings.map(row=>f(row.id,row.name+' · план, ₸','money')),
-        initial:{...Object.fromEntries(plan.savings.map(row=>[row.id,selected?.targets[row.id]??existing?.[row.id]??row.suggested])),
-          template:selected?.id??''},
-        submitLabel:'Сохранить план',
-        actions:<div>
-          {profiles.length>0&&<>
-            <h3>Сравнить стратегии</h3>
-            <p>Выберите вариант, чтобы подставить суммы в форму. Остальные месяцы рассчитываются с учётом сохранённых планов.</p>
-            <div className="quick">{profiles.map(profile=><Button key={profile.id} type="button"
-              variant={selected?.id===profile.id?undefined:'outline'} aria-pressed={selected?.id===profile.id}
-              onClick={()=>show(profile)}>{profile.name} · ОП {profile.target.toLocaleString('ru-KZ')}</Button>)}</div>
-            {selected&&<p>ОП к желаемой дате {selected.estimate.deadline?.op.toLocaleString('ru-KZ',{maximumFractionDigits:2})??'—'} ·
-              покупка {selected.estimate.reached?dayLabel(selected.estimate.reached):'за горизонтом прогноза'} по условиям выбранной стратегии.</p>}
-          </>}
-          <p>Сохранение задаёт цели пополнения на месяц. Переводы отмечаются отдельно.</p>
-        </div>,
-        submit:v=>{
-          const monthlySavingPlan={...data.settings.monthlySavingPlan,[plan.period]:Object.fromEntries(plan.savings.map(row=>[row.id,Number(v[row.id])]))};
-          void persist({...data,settings:{...data.settings,monthlySavingPlan}},'План пополнений сохранён').then(ok=>{if(ok)M(null);});
-        }});
-    }
-    show();
+    M({title:'Закрепить суммы на '+dayLabel(plan.period),fields:plan.savings.map(row=>f(row.id,row.name+' · план, ₸','money')),
+      initial:Object.fromEntries(plan.savings.map(row=>[row.id,existing?.[row.id]??row.suggested])),submitLabel:'Закрепить месяц',
+      actions:<p>При необходимости можно задать исключение для этого месяца. Фактические переводы записываются отдельно.</p>,
+      submit:v=>{
+        const monthlySavingPlan={...data.settings.monthlySavingPlan,[plan.period]:Object.fromEntries(plan.savings.map(row=>[row.id,Number(v[row.id])]))};
+        void persist({...data,settings:{...data.settings,monthlySavingPlan}},'Суммы месяца закреплены').then(ok=>{if(ok)M(null);});
+      }});
   }
   function valuation(account:Account){
     const current=balance(account,data.transactions);
@@ -696,7 +685,7 @@ export function Workspace(){
     const activeGoal=next.goals.find(g=>!g.completed);
     let settings=next.settings;
     if(activeGoal&&!settings.monthlySavingPlan?.[period]){
-      const planned=optimizeSavings(next,activeGoal,day,configured).estimate.deposits.filter(row=>row.account&&first(row.date)===period);
+      const planned=automaticSavings(next,activeGoal,day,configured).active.estimate.deposits.filter(row=>row.account&&first(row.date)===period);
       const targets:Record<string,number>={};
       for(const item of planned)targets[item.account]=(targets[item.account]??depositTransfers(next,item.account,period))+item.amount;
       settings={...settings,monthlySavingPlan:{...settings.monthlySavingPlan,[period]:targets}};
@@ -947,8 +936,8 @@ export function Workspace(){
       item.target,depositTransfers(data,item.target,allocationPeriod)+item.amount+reserved(data,item.target),
     ]));
     return forecast({...modeled,settings:{...modeled.settings,monthlySavingPlan:{...modeled.settings.monthlySavingPlan,[allocationPeriod]:targets}}},
-      goal,day,savingsOptimization?.model??activeScenario,{});
-  },[draft,goal,data,day,activeScenario,allocationPeriod,savingsOptimization?.model]);
+      forecastGoal??goal,day,savingsOptimization?.model??activeScenario,savingsOptimization?.share===100?{allOtbasy:true}:{});
+  },[draft,goal,forecastGoal,data,day,activeScenario,allocationPeriod,savingsOptimization?.model,savingsOptimization?.share]);
   const currentEvents=useMemo(()=>calendar(data,pointer,month(pointer,1)).filter(e=>e.date<month(pointer,1)),[data,pointer]);
   const ruleDates=useMemo(()=>{
     const upcoming=new Map<string,string>();
@@ -1018,6 +1007,8 @@ export function Workspace(){
         {section==='more'&&<><div className="page-heading"><h1>Ещё</h1></div><section className="card">{nav.slice(4).filter(([id])=>id!=='goals'&&id!=='purchases').map(([id,label,Icon])=><button className="list-row" key={id} onClick={()=>go(id)}><span className="inline"><Icon size={18}/><b>{label}</b></span><ChevronRight size={16}/></button>)}</section></>}
         {section==='dashboard'&&(!session||workspace)&&<Dashboard data={data} date={day} go={go} updateBalance={updateStartingCash} income={quickIncome} expense={quickExpense} transfer={()=>operation('transfer')} purchase={()=>assessPurchase()} prediction={currentForecast} openPayment={eventEditor} openMonth={period=>{setPlanPeriod(period);go('month');}}/>}
         {section==='month'&&<MonthScreen data={data} date={day} period={planPeriod||first(day)} prediction={currentForecast} changePeriod={setPlanPeriod}
+          activeGoal={forecastGoal} strategies={goal&&planning&&<SavingsStrategyCards data={data} goal={goal} day={day}
+            period={planPeriod||first(day)} planning={planning} busy={busy} apply={activateStrategy}/>}
           editPlan={editNextMonthPlan} openPayment={row=>openMonthPayment(row,planPeriod||first(day))} openBudget={()=>go('budget')} openPayments={()=>{setPointer(planPeriod||first(day));go('calendar');}}
           report={()=>{setReportPeriod(planPeriod||first(day));setShowReport(true);}}/>}
         {section==='checklist'&&<>{heading('План принят','Деньги отложены в Tenge. Отмечайте фактически выполненные действия.',<Button variant="outline" onClick={()=>go('month')}>Вернуться к плану</Button>)}{reservesPanel}</>}
@@ -1139,7 +1130,7 @@ export function Workspace(){
               <p>{a.owner||'Владелец не указан'}</p>
               {a.kind==='market'&&<dl><dt>Сумма вложений</dt><dd>{a.basis?money(basis):'Укажите'}</dd><dt>Прибыль / убыток</dt><dd>{a.basis?money(amount-basis):'—'}</dd><dt>Оценка чистой продажи</dt><dd>{money(Math.round(amount*(1-a.fee/100)))}</dd></dl>}
               {a.kind==='bcc'&&<dl><dt>ГЭСВ</dt><dd>{a.rate}%</dd><dt>Номинальная ставка</dt><dd>{a.nominal?a.nominal+'%':'Укажите'}</dd><dt>Срок и продление</dt><dd>{a.termMonths?a.termMonths+' мес.':'Срок не указан'} · {a.rollover?'авто':'вручную'}</dd><dt>Окончание</dt><dd>{shortDate(a.maturity)}</dd>{!a.maturity&&a.liquidity!=='liquid'&&<><dt>Доступность для плана</dt><dd>Укажите дату окончания или возможность снятия</dd></>}<dt>Потеря при раннем закрытии, оценка</dt><dd>{a.opened?money(Math.max(0,bccYield(a,amount,days(a.opened,day))-depositYield(amount,a.earlyRate,days(a.opened,day)))):'Укажите дату открытия'}</dd></dl>}
-              {a.kind==='bcc'&&a.liquidity==='term'&&<DepositPreview account={a} data={data} day={day} goal={goal} prediction={currentForecast} scenario={savingsOptimization?.model??activeScenario}/>}
+              {a.kind==='bcc'&&a.liquidity==='term'&&<DepositPreview account={a} data={data} day={day} goal={forecastGoal} prediction={currentForecast} scenario={savingsOptimization?.model??activeScenario}/>}
               {a.kind==='otbasy'&&<dl><dt>Фактический / расчётный ОП</dt><dd>{a.score.toFixed(4)} / {score(interest,a.contract).toFixed(4)}</dd>{a.contractScore!==undefined&&a.contractScore>0&&<><dt>Целевой ОП по договору</dt><dd>{a.contractScore}</dd></>}<dt>После изменения договора</dt><dd>{score(interest,future).toFixed(2)}</dd><dt>Прогноз ОП к цели</dt><dd>{score(interest+otbasyYield(amount,a.rate,day,goal?.date??day),future).toFixed(2)}</dd><dt>Вознаграждение до цели</dt><dd>{goal?money(Math.max(0,Math.round(goal.score*future/1000-interest))):'—'}</dd>{goal&&future>0&&<><dt>Вознаграждение до ОП {goal.laterScore}</dt><dd>{money(Math.max(0,Math.round(goal.laterScore*future/1000-interest)))}</dd>
                 <dt>Дней до целевого ОП на текущем балансе</dt><dd>{amount&&a.rate?Math.ceil(Math.max(0,goal.score*future/1000-interest)*36000/(amount*a.rate)):'—'}</dd></>}
                 <dt>Остаток годового лимита</dt><dd>{mrp?money(Math.max(0,mrp*200-Math.max(0,a.eligible-a.awarded))):'Укажите МРП'}</dd><dt>Ожидаемая госпремия</dt><dd>{mrp?money(bonus(a.eligible,mrp,a.awarded)):'—'}</dd></dl>}
@@ -1194,7 +1185,7 @@ export function Workspace(){
           {data.goals.map(g=><section key={g.id} className="card"><div className="section-head"><div><h2>{g.name}</h2><p>{g.completed?'Завершена':shortDate(g.date)+' '+g.date.slice(0,4)+' · допустимо до '+shortDate(g.latest)}</p></div><Button variant="outline" onClick={()=>edit('goals',g)}>Изменить</Button></div>
             <dl><dt>Стоимость объекта</dt><dd>{money(g.price)}</dd><dt>Взнос · {g.down}%</dt><dd>{money(downPayment(g))}</dd><dt>Подушка</dt><dd>{money(g.reserve)}</dd><dt>Целевой ОП</dt><dd>{g.score} · далее {g.laterScore}</dd><dt>Предполагаемая аренда</dt><dd>{money(g.rentMin)} — {money(g.rentMax)}</dd></dl>
           </section>)}
-          {goal&&savingsOptimization&&<SavingsRoadmap data={data} goal={goal} day={day} optimized={savingsOptimization} updateTask={updateRoadmap}/>}
+          {goal&&savingsOptimization&&<SavingsRoadmap data={data} goal={forecastGoal??goal} day={day} optimized={savingsOptimization} updateTask={updateRoadmap}/>}
         </>}
         {section==='analytics'&&<>
           {heading('Аналитика','Итоги месяца и прогноз по вашим настройкам.')}

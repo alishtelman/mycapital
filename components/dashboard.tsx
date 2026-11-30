@@ -1,7 +1,7 @@
 'use client';
 import {Amount,Disclosure,FinancialRow,PaymentRow,SectionHeading} from './ui/finance';
 import {Activity,ArrowDownLeft,ArrowLeftRight,ArrowUpRight,ChevronLeft,ChevronRight,Landmark,ShieldCheck,ShoppingBag,Wallet} from 'lucide-react';
-import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event} from '../lib/finance';
+import {addDays,balance,calendar,dailyBudget,depositTransfers,downPayment,dueDate,entryMonth,first,forecast,goalHoldings,governmentAwards,livingReserve,loanScore,money,month,nextBccMaturity,remainingEvent,sum,type Data,type Event,type Goal} from '../lib/finance';
 import {safeEnvelopeSpending} from '../lib/envelopes';
 import {nextMonthPlan} from '../lib/month-plan';
 import {Button} from './ui/button';
@@ -74,7 +74,7 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
     </div>
     <div className="home-quick" aria-label="Быстрые действия">
       <Button onClick={expense}><ArrowUpRight size={18}/>Расход</Button>
-      <Button variant="outline" onClick={()=>income()}><ArrowDownLeft size={18}/>Доход</Button>
+      <Button variant="outline" onClick={()=>income()}><ArrowDownLeft size={18}/>Получил деньги</Button>
       <Button variant="outline" onClick={transfer}><ArrowLeftRight size={18}/>Перевод</Button>
       <Button variant="ghost" onClick={updateBalance}>Сверить остаток</Button>
     </div>
@@ -105,7 +105,7 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
   </>;
 }
 
-export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,openBudget,openPayments,report,openPayment}:{data:Data;date:string;period:string;prediction:ReturnType<typeof forecast>|null;changePeriod:(period:string)=>void;editPlan:(period:string)=>void;openBudget:()=>void;openPayments:()=>void;report:()=>void;openPayment:(row:ReturnType<typeof nextMonthPlan>['obligations'][number])=>void}){
+export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,openBudget,openPayments,report,openPayment,activeGoal,strategies}:{data:Data;activeGoal?:Goal;strategies?:React.ReactNode;date:string;period:string;prediction:ReturnType<typeof forecast>|null;changePeriod:(period:string)=>void;editPlan:(period:string)=>void;openBudget:()=>void;openPayments:()=>void;report:()=>void;openPayment:(row:ReturnType<typeof nextMonthPlan>['obligations'][number])=>void}){
   const plan=nextMonthPlan(data,date,prediction,period);
   const saved=data.settings.monthlySavingPlan?.[period];
   const received=sum(data.transactions.filter(row=>entryMonth(row)===period&&row.kind==='income').map(row=>row.amount));
@@ -115,7 +115,7 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
   const labelDate=new Date(period+'T12:00:00+05:00');
   const label=new Intl.DateTimeFormat('ru-KZ',{month:'long',timeZone:'Asia/Almaty'}).format(labelDate);
   const year=period.slice(0,4);
-  const goal=data.goals.find(item=>!item.completed);
+  const goal=activeGoal;
   const deadlineOp=prediction?.deadline?.op;
   const awards=governmentAwards(data);
   const reasons=(accountId:string,amount:number)=>{
@@ -164,11 +164,12 @@ export function MonthScreen({data,date,period,prediction,changePeriod,editPlan,o
       <Button variant="ghost" onClick={openPayments}>Календарь платежей</Button>
     </Disclosure>}
     <div className="month-life"><p>План на жизнь {money(plan.life)}</p><Button variant="ghost" onClick={openBudget}>Кошельки</Button></div>
+    {strategies}
     {deposits.length>0&&<Disclosure summary="В какие счета пополнить">
       {deadlineOp!==undefined&&goal&&<p className="month-saving-note">ОП к желаемой дате: {deadlineOp.toLocaleString('ru-KZ',{maximumFractionDigits:2})} из {(loanScore(goal)+goal.buffer).toLocaleString('ru-KZ')} по плану с запасом.</p>}
       {deposits.map(row=><FinancialRow key={row.id} name={row.name} detail={[reasons(row.id,row.amount),row.transferred?'Уже переведено '+money(row.transferred):''].filter(Boolean).join(' · ')||undefined} value={<Amount value={row.amount}/>}/>)}
       <FinancialRow name="Досрочное погашение рассрочек" detail="Базовый план сохраняет банковский график. Выборочное закрытие можно рассчитать в разделе «Кредиты»." value={<Amount value={0}/>}/>
-      {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{goal&&period>=first(date)?'Сравнить стратегии и изменить план':saved?'Изменить план':'Задать свой план'}</Button>}
+      {plan.savings.length>0&&<Button variant="outline" onClick={()=>editPlan(period)}>{saved?'Изменить закреплённые суммы':'Закрепить суммы вручную'}</Button>}
     </Disclosure>}
   </section>;
 }
