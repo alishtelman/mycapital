@@ -295,6 +295,7 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 .money-chart-legend i{width:8px;height:8px;border-radius:50%}
 @media(pointer:coarse){.money-chart-legend button{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.money-chart-segment{transition:none}}
+.home-money-card .home-afford{margin-top:var(--space-3);max-width:100%;white-space:normal;text-align:start}
 .home-quick{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .month-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:var(--space-2);margin-block:var(--space-4)}
 .month-totals>div{padding:var(--space-3);border-radius:var(--radius-control);background:var(--soft)}
@@ -320,7 +321,6 @@ button.list-row:hover,button.event-row:hover{color:var(--ink);background:var(--s
 @media(max-width:620px){
   .account-list{grid-template-columns:1fr}
   .home-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .home-quick>.home-afford{grid-column:1/-1}
   .home-quick>.button.ghost{grid-column:1/-1;justify-self:start}
   .month-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
   .month-totals dd{font-size:14px}

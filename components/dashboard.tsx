@@ -69,13 +69,13 @@ export function Dashboard({data:d,date,go,updateBalance,income,expense,transfer,
         <Amount className="large" value={safe}/>
         <p>{spending.income?'До '+shortDate(spending.end):'До конца расчётного периода'}</p>
         {cashBalance>=safe&&cashBalance>0&&<MoneyRing label="Безопасная сумма в деньгах на счетах" slices={safeSlices}/>}
+        <Button className="home-afford" onClick={purchase}><ShoppingBag size={16}/>Могу ли я себе позволить?</Button>
       </section>
     </div>
     <div className="home-quick" aria-label="Быстрые действия">
       <Button onClick={expense}><ArrowUpRight size={18}/>Расход</Button>
       <Button variant="outline" onClick={()=>income()}><ArrowDownLeft size={18}/>Доход</Button>
       <Button variant="outline" onClick={transfer}><ArrowLeftRight size={18}/>Перевод</Button>
-      <Button variant="outline" className="home-afford" onClick={purchase}><ShoppingBag size={18}/>Могу ли я себе позволить?</Button>
       <Button variant="ghost" onClick={updateBalance}>Сверить остаток</Button>
     </div>
     {(target>0||deposits.length>0)&&<div className="split home-insights">
