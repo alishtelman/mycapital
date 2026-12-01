@@ -1,7 +1,69 @@
+import {housingPayment,housingTerm,housingTerms} from './housing-loan.ts';
 import {selectInstallmentPositions,simulateInstallmentPayoff} from './installment-positions.ts';
 import {addDays,balance,cash,dailyBudget,reserved,planningMonths,primaryOtbasy,otbasyDays,days,depositYield,debtComparison,effectiveDebt,entryMonth,first,forecast,goalPurpose,goalShare,governmentAwards,loanScore,month,nextBccMaturity,optimizeSavings,otbasyYield,sum,type Data,type Goal,type Scenario,type SavingsPolicy,type SavingsStrategy} from './finance.ts';
 
 export type SavingsOptimization=ReturnType<typeof optimizeSavings>;
+
+export function familyHomeGoal(previous:Goal,id:string):Goal{
+  return {...previous,id,name:'Семейная трёхкомнатная квартира в Алматы',
+    primary:true,areaMin:100,areaMax:120,price:11_000_000_000,down:50,renovation:2_500_000_000,
+    reserve:200_000_000,date:'2030-12-31',latest:'2030-12-31',contractChangeDate:'',
+    familyMergeDate:'',intermediate:false,score:16,buffer:0.3,laterRate:5,mortgageYears:10,comfortablePayment:70_000_000,largeOtbasyFrom:previous.largeOtbasyFrom??'2028-01-01',
+    bccAnnualRateDrop:2,rentMin:0,rentMax:0,completed:false};
+}
+
+export function housingComparisons(data:Data,goal:Goal,start:string,model:Scenario){
+  const run=(adjustments:Partial<Goal>)=>optimizeSavings(data,{...goal,...adjustments},start,model);
+  const byOp=housingTerms.slice(0,5).map(term=>{
+    const plan=run({score:term.op,buffer:0,mortgageYears:term.years});
+    return {term,plan,scoreDate:plan.estimate.rows.find(row=>row.op>=term.op)?.date,
+      purchase:plan.estimate.rows.find(row=>row.date===plan.estimate.purchaseReady),
+      ready:plan.estimate.rows.find(row=>row.date===plan.estimate.reached)};
+  });
+  const byPayment=[50_000_000,60_000_000,70_000_000,90_000_000].map(payment=>({payment,plan:run({comfortablePayment:payment})}));
+  return {byOp,byPayment,repair20:run({renovation:2_000_000_000})};
+}
+
+export function phasedRepair(goal:Goal,estimate:ReturnType<typeof forecast>){
+  if(!goal.mortgageYears||!goal.renovation)return null;
+  const target=loanScore(goal)+goal.buffer;
+  for(const row of estimate.rows){
+    const term=housingTerm(row.op);
+    const budget=row.mortgageBudget;
+    if(!row.financialReady||row.op<target||!term||!budget||!row.mortgageYears||row.liquidAfterDown<row.neededExtra)continue;
+    const payment=housingPayment(row.baseLoan-row.neededExtra,term.rate,row.mortgageYears);
+    const spare=budget.spare-payment;
+    const gap=Math.max(0,goal.renovation-(row.liquidAfterDown-row.neededExtra));
+    if(spare<=0||!gap||payment>(goal.comfortablePayment??70_000_000))continue;
+    const months=Math.ceil(gap/spare);
+    // Only the first twelve post-purchase months have been checked against obligations.
+    if(months<=12)return {date:row.date,months,payment,spare,gap};
+  }
+  return null;
+}
+
+export function annualHousingRows(data:Data,goal:Goal,plan:SavingsOptimization){
+  const main=primaryOtbasy(data.accounts.filter(account=>account.id!==goal.familyAccount));
+  const termIds=new Set(data.accounts.filter(account=>account.kind==='bcc').map(account=>account.id));
+  const prediction=plan.estimate;
+  const years=Map.groupBy(prediction.rows.filter(row=>row.date<=goal.latest),row=>row.date.slice(0,4));
+  let capital=prediction.startingCapital, interest=0, bonuses=0;
+  return [...years].map(([year,months])=>{
+    const end=months.at(-1)!;
+    const deposits=prediction.deposits.filter(row=>row.date.startsWith(year));
+    const termMoves=prediction.termActions.filter(row=>row.date.startsWith(year)&&row.action==='Перевод в Отбасы');
+    const bccToOtbasy=sum(termMoves.map(row=>row.amount))+sum(deposits.filter(row=>
+      row.account===main?.id||row.account===goal.familyAccount).map(row=>row.fromBcc??0));
+    const newSavings=sum(months.map(row=>row.income-row.expenses));
+    const result={year,opening:capital,newSavings,mainContributions:sum(deposits.filter(row=>row.account===main?.id).map(row=>row.amount))+sum(termMoves.map(row=>row.amount)),
+      familyContributions:sum(deposits.filter(row=>row.account===goal.familyAccount).map(row=>row.amount)),
+      bccPlacements:sum(deposits.filter(row=>termIds.has(row.account)).map(row=>row.amount)),
+      bccToOtbasy,mainBalance:end.otbasyBalances[main?.id??'']??0,familyBalance:end.otbasyBalances[goal.familyAccount??'']??0,
+      bccBalance:end.bcc,interest:end.interest-interest,bonuses:end.bonus-bonuses,capital:end.capital,op:end.opFamilyFuture};
+    capital=end.capital;interest=end.interest;bonuses=end.bonus;
+    return result;
+  });
+}
 
 export function monthlySavingsRows(data:Data,optimized:SavingsOptimization,until:string){
   const prediction=optimized.estimate;
@@ -62,8 +124,13 @@ export function savingsActions(data:Data,goal:Goal,start:string,optimized:Saving
     if(sum(rows.map(row=>row.amount))>0)tasks.push({id:'fund:'+period,name:'Пополнить счета по плану месяца',date:before(period),detail:'Суммы и назначение каждого перевода указаны в таблице месяца.'});
   }
   const deal=optimized.estimate.rows.find(row=>row.date===optimized.estimate.reached);
-  if(deal&&deal.availableBcc>0){
-    const down=deal.target-goal.reserve;
+  const totalDown=deal?deal.requiredDown+(goal.mortgageYears?deal.baseLoan-deal.mortgagePrincipal:0):0;
+  if(deal&&goal.mortgageYears&&totalDown>deal.otbasy){
+    tasks.push({id:'move:'+goal.id,name:'Довести вклад Отбасы до первоначального взноса',date:deal.date,
+      detail:'После объединения использовать доступные деньги и созревшие вклады. Дату, остатки и сумму перевода сверить перед сделкой.',
+      amount:totalDown-deal.otbasy});
+  }else if(deal&&deal.availableBcc>0){
+    const down=deal.requiredDown;
     const transfer=Math.min(deal.availableBcc,Math.max(0,down-deal.otbasy-Math.max(0,deal.liquid)));
     if(transfer>0)tasks.push({id:'move:'+goal.id,name:'Перевести доступную часть БЦК в Отбасы',date:deal.date,detail:'Сверить окно снятия, сумму и реквизиты перед переводом.',amount:transfer});
   }
@@ -84,7 +151,7 @@ function additionalMonthlyFunding(data:Data,goal:Goal,start:string,optimized:Sav
   if(addDays(goal.date,1)<=month(first(start),start===first(start)?0:1))return null;
   const model={...optimized.model,otbasyShare:90};
   function works(amount:number){
-    const prediction=forecast(data,goal,start,model,{monthlyExtra:amount,endDate:addDays(goal.date,1)});
+    const prediction=forecast(data,goal,start,model,{...(goal.mortgageYears?{opContract:goal.price}:{}),monthlyExtra:amount,endDate:addDays(goal.date,1)});
     const row=prediction.deadline;
     return !!row&&row.deficit===0&&row.op>=loanScore(goal)+goal.buffer&&!!prediction.reached&&prediction.rows.every(r=>r.cashFloor>=0);
   }
@@ -116,14 +183,14 @@ export function savingsCorrections(data:Data,goal:Goal,start:string,optimized:Sa
   if(!deadline)return null;
   const targetOp=loanScore(goal)+goal.buffer;
   const deposit=primaryOtbasy(data.accounts);
-  const contract=deposit?.contract??0;
+  const contract=goal.mortgageYears?Math.round(goal.price*optimized.model.price/100):deposit?.contract??0;
   const rate=(deposit?.rate??0)*optimized.model.rates/100;
   const one=otbasyYield(100_000_000,rate,start,goal.date);
   const opGap=Math.max(0,targetOp-deadline.op);
   const earlyOpContribution=one&&contract?Math.ceil((opGap*contract/1000)*100_000_000/one):null;
   const cashDeficit=Math.max(0,deadline.deficit);
   const downPercent=Math.max(goal.down,goal.intermediate?50:0)/100;
-  const priceLimit=downPercent&&optimized.model.price>0&&deadline.reserves>=goal.reserve?Math.floor(deadline.availableDown/downPercent*100/optimized.model.price):null;
+  const priceLimit=downPercent&&optimized.model.price>0&&deadline.reserves>=goal.reserve?Math.floor(Math.max(0,deadline.availableDown+deadline.availableRenovation-(goal.renovation??0))/downPercent*100/optimized.model.price):null;
   const limit=optimized.estimate.latest;
   const months=planningMonths(start,goal.date);
   return {cashDeficit,opGap,earlyOpContribution,priceLimit,additionalMonthly:optimized.coverage?null:additionalMonthlyFunding(data,goal,start,optimized),monthlyLowerBound:months?Math.ceil(cashDeficit/months):cashDeficit,
@@ -149,22 +216,23 @@ export function compareSavingsRisks(data:Data,goal:Goal,date:string,model:Scenar
     {name:'Расходы выше на 10%',scenario:{...model,expenses:model.expenses*1.1},policy:{billsFactor:1.1}},
     {name:'Квартальная премия ниже на 20%',data:premiumData},
     {name:'Новый БЦК ниже на 2 п. п.',goal:{...goal,futureBccRate:Math.max(0,rate-2)}},
+    ...(goal.mortgageYears?[{name:'Стоимость жилья выше на 10%',scenario:{...model,price:model.price*1.1}}]:[]),
     {name:'Банк не согласовал семейное объединение',policy:{noFamilyMerge:true}},
     {name:'Банк не согласовал изменение договора',policy:{}},
   ];
-  const alternative={...goal,contractChangeDate:goal.contractChangeDate||goal.date};
+  const alternative={...goal,contractChangeDate:goal.contractChangeDate||(goal.mortgageYears?'':goal.date)};
   return cases.map((test,index)=>({name:test.name,estimate:optimizeSavings(test.data??data,
     {...alternative,...test.goal,contractChangeDate:alternative.contractChangeDate},date,test.scenario??model,
-    {...(index===cases.length-1?{}:{opContract:goal.price}),...test.policy}).estimate}));
+    {...(index===cases.length-1?{excludedContractChange:!!goal.mortgageYears}:{opContract:goal.price}),...test.policy}).estimate}));
 }
 
 export function compareRiskProfiles(data:Data,goal:Goal,start:string,optimized:SavingsOptimization){
   const score=loanScore(goal);
   return [
-    {id:'yield' as const,name:'Быстрая покупка',target:score},
+    {id:'yield' as const,name:goal.mortgageYears?'Максимальная доходность':'Быстрая покупка',target:score},
     {id:'balanced' as const,name:'Сбалансированная',target:score+goal.buffer},
     {id:'conservative' as const,name:'Консервативная',target:Math.max(score+0.6,score+goal.buffer)},
-  ].map(profile=>({...profile,plan:profile.id==='balanced'?optimized:optimizeSavings(data,{...goal,buffer:profile.target-score},start,optimized.model)}));
+  ].map(profile=>({...profile,plan:profile.id==='balanced'?optimized:optimizeSavings(data,{...goal,buffer:profile.target-score},start,optimized.model,goal.mortgageYears?{opContract:goal.price,...(profile.id==='conservative'?{ladderEnd:month(goal.date,-12)}:{})}:{})}));
 }
 
 export function applySavingsStrategy(data:Data,strategy:SavingsStrategy){
@@ -184,7 +252,7 @@ export function automaticSavings(data:Data,goal:Goal,date:string,model?:Scenario
   const hasPins=Object.keys(data.settings.monthlySavingPlan??{}).some(period=>period>=first(date));
   const unpinned=hasPins?clearSavingsPins(data,date):data;
   const configuredGoal={...goal,buffer:Math.max(goal.buffer,Number((5.3-loanScore(goal)).toFixed(2)))};
-  const balanced=optimizeSavings(unpinned,configuredGoal,date,model);
+  const balanced=optimizeSavings(unpinned,configuredGoal,date,model,configuredGoal.mortgageYears?{opContract:configuredGoal.price}:{});
   const profiles=compareRiskProfiles(unpinned,configuredGoal,date,balanced);
   const compatible=profiles.filter(profile=>profile.plan.estimate.reached&&profile.plan.liquidity===0);
   const recommended=compatible.find(profile=>profile.id==='balanced'&&profile.plan.estimate.reached<=goal.latest)
@@ -192,7 +260,7 @@ export function automaticSavings(data:Data,goal:Goal,date:string,model?:Scenario
     ??profiles.find(profile=>profile.id==='balanced')!;
   const selected=profiles.find(profile=>profile.id===data.settings.savingsStrategy)??recommended;
   const activeGoal={...goal,buffer:selected.target-loanScore(goal)};
-  const active=hasPins?optimizeSavings(data,activeGoal,date,model):selected.plan;
+  const active=hasPins?optimizeSavings(data,activeGoal,date,model,goal.mortgageYears?{opContract:goal.price}:{}):selected.plan;
   return {active,activeGoal,profiles,recommended,selected,hasPins};
 }
 
@@ -270,7 +338,7 @@ export function compareSavingsContracts(data:Data,goal:Goal,start:string,scenari
     {id:'current',price:main.contract,contract:main.contract},
     {id:'adjusted',price:goal.price,contract:goal.price},
   ].map(settings=>{
-    const estimate=optimizeSavings(data,goal,start,scenario,{opContract:settings.contract}).estimate;
+    const estimate=optimizeSavings(data,goal,start,scenario,{opContract:settings.contract,excludedContractChange:!!goal.mortgageYears&&settings.id==='current'}).estimate;
     return {...settings,price:goal.price,estimate};
   });
 }

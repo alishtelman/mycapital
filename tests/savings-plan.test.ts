@@ -1,4 +1,4 @@
-import {nextMonthPlan} from '../lib/month-plan.ts';
+import {bccPlacementBreakdown,nextMonthPlan} from '../lib/month-plan.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {downPayment,empty,forecast,loanScore,openingOpInterest,opInterestAt,regressedOtbasySnapshots,planningMonths,nextBccMaturity,optimizeSavings,type Account,type Data,type Goal,type Scenario} from '../lib/finance.ts';
@@ -411,4 +411,110 @@ test('срочные размещения, гос­премии и перево�
   assert.equal(denied.deadline!.capital,combined.deadline!.capital);
   assert.equal(denied.deadline!.op,denied.deadline!.personalOp);
   assert.ok(denied.deadline!.availableDown<combined.deadline!.availableDown);
+});
+
+test('январское размещение БЦК показывает возврат отдельно от новых денег',()=>{
+  const steps=[
+    {date:'2027-01-25',account:'bcc',maturity:'2027-04-25',amount:4_797_410,action:'Сценарное срочное размещение'},
+    {date:'2027-01-30',account:'bcc',amount:83_367_452,action:'Окончание действующего вклада'},
+    {date:'2027-01-30',account:'bcc',maturity:'2027-04-30',amount:83_367_452,action:'Сценарное срочное размещение'},
+  ];
+  const result=forecast(empty(),goal,today,scenario,{});
+  assert.deepEqual(bccPlacementBreakdown({...result,termActions:steps},'bcc','2027-01-01').map(row=>[row.rolled,row.additional]),
+    [[0,4_797_410],[83_367_452,0]]);
+});
+
+test('семейная цель учитывает ремонт отдельно и рассчитывается до декабря 2030 года',()=>{
+  const data=empty();
+  data.accounts=[
+    account('ot','otbasy',55_000_000,{contract:tenge(32_000_000),interest:tenge(1_900_000),opened:'2023-01-01'}),
+    account('reserve','reserve',2_000_000),
+  ];
+  const familyGoal={...goal,price:tenge(110_000_000),renovation:tenge(25_000_000),reserve:tenge(2_000_000),
+    date:'2030-12-31',latest:'2030-12-31',score:16,buffer:0,intermediate:false,mortgageYears:6};
+  const before=structuredClone(data);
+  const result=forecast(data,familyGoal,today,scenario,{opContract:familyGoal.price});
+  assert.equal(result.deadline?.date,'2030-12-31');
+  assert.equal(result.deadline?.target,tenge(82_000_000));
+  assert.equal(result.deadline?.requiredDown,tenge(55_000_000));
+  assert.equal(result.deadline?.availableRenovation,0);
+  assert.equal(result.deadline?.deficit,tenge(25_000_000));
+  assert.equal(result.reached,'');
+  assert.ok(result.deadline!.opCurrentContract>result.deadline!.opFutureContract);
+  assert.deepEqual(data,before);
+  data.accounts.push(account('cash','cash',25_000_000));
+  const funded=forecast(data,familyGoal,today,scenario,{opContract:familyGoal.price});
+  assert.equal(funded.deadline?.availableRenovation,tenge(25_000_000));
+  assert.equal(funded.deadline?.deficit,0);
+  assert.equal(funded.deadline?.savings,tenge(82_000_000));
+});
+
+test('премия переносит только непоощрённую базу, соблюдает даты и исключает неподходящего владельца',()=>{
+  const data=empty();
+  data.settings.mrp['2026']=tenge(4325);
+  data.accounts=[
+    account('ot','otbasy',2_000_000,{contract:tenge(32_000_000),eligible:tenge(2_000_000),opened:'2022-03-01'}),
+    account('wife','otbasy',900_000,{eligible:tenge(900_000),opened:'2023-03-01'}),
+  ];
+  data.bonuses=[{id:'no-wife',year:2026,account:'wife',date:'2027-03-01',eligible:tenge(900_000),credited:0,actual:0,ineligible:true}];
+  const familyGoal={...goal,intermediate:false,score:16,mortgageYears:10,familyPackage:true,
+    familyAccount:'wife',familyMonth:today,date:'2030-12-31',latest:'2030-12-31'};
+  const result=forecast(data,familyGoal,today,scenario,{conditionalBonus:true,endDate:'2029-04-01'});
+  const byDate=(date:string)=>result.rows.find(row=>row.date===date)!;
+  assert.equal(byDate('2027-02-28').bonus,0);
+  assert.equal(byDate('2027-03-31').bonus,tenge(173_000));
+  assert.equal(byDate('2028-02-29').bonus,tenge(173_000));
+  assert.equal(byDate('2028-03-31').otbasyBalances.ot,tenge(2_360_720));
+  assert.equal(byDate('2028-03-31').otbasyBalances.wife,tenge(1_080_000));
+  assert.equal(byDate('2029-03-31').otbasyBalances.ot,tenge(2_400_000));
+  assert.equal(data.accounts[0].opening,tenge(2_000_000));
+});
+
+test('жилищный заём ограничен тарифом и свободным потоком после обязательств',()=>{
+  const data=empty();
+  data.accounts=[
+    account('ot','otbasy',55_000_000,{contract:tenge(32_000_000),interest:tenge(1_800_000),opened:'2022-03-01'}),
+    account('cash','cash',25_000_000),account('reserve','reserve',2_000_000),
+  ];
+  data.rules=[
+    {id:'salary',name:'Зарплата с дежурствами',kind:'income',amount:tenge(1_000_000),date:today,repeat:'monthly',active:true},
+    {id:'prem',name:'Премия',kind:'income',amount:tenge(2_000_000),date:today,repeat:'quarterly',active:true},
+    {id:'mortgage',name:'Действующий платёж',kind:'expense',amount:tenge(350_000),date:today,repeat:'monthly',active:true},
+  ];
+  data.categories=[{id:'life',name:'На жизнь',budget:tenge(400_000),minimum:0,maximum:tenge(500_000),rank:0,flexible:true}];
+  const familyGoal={...goal,price:tenge(110_000_000),renovation:tenge(25_000_000),reserve:tenge(2_000_000),
+    date:'2027-01-31',latest:'2027-01-31',score:16,buffer:0,intermediate:false,mortgageYears:10,comfortablePayment:tenge(900_000)};
+  const result=forecast(data,familyGoal,today,scenario,{endDate:'2027-02-01'});
+  assert.ok(result.renovationReady);
+  assert.equal(result.reached,'');
+  assert.equal(result.deadline?.mortgageYears,6);
+  assert.equal(result.deadline?.mortgageBudget?.spare,tenge(250_000));
+  assert.equal(result.deadline?.mortgageBudget?.stable,tenge(1_000_000));
+  assert.ok(result.deadline!.mortgagePayment!>tenge(250_000));
+});
+
+test('ограничение Отбасы действует до заданного дня и сохраняет доступные госпремии',()=>{
+  const data=empty();
+  data.settings.mrp['2026']=tenge(4325);
+  data.settings.monthlySavingPlan={'2026-12-01':{ot:tenge(3_000_000)},'2027-01-01':{ot:tenge(3_000_000)}};
+  data.accounts=[
+    account('cash','cash',18_000_000),
+    account('ot','otbasy',450_000,{contract:tenge(32_000_000),eligible:tenge(450_000),rate:2,opened:'2022-01-01'}),
+    account('wife','otbasy',0,{rate:2,opened:'2026-10-01'}),
+    account('bcc','bcc',800_000,{rate:18.04,nominal:16.7,liquidity:'term',maturity:'2027-01-30',opened:'2026-10-30',termMonths:3}),
+  ];
+  const familyGoal={...goal,price:tenge(110_000_000),date:'2030-12-31',latest:'2030-12-31',
+    score:16,mortgageYears:10,largeOtbasyFrom:'2028-01-15',familyPackage:true,familyAccount:'wife',
+    familyMonth:today,familyContribution:tenge(865_000)};
+  const result=forecast(data,familyGoal,today,scenario,{allOtbasy:true,conditionalBonus:true,endDate:'2028-02-01',
+    termDecision:{account:'bcc',transferShare:100,months:3}});
+  const total=(accountId:string,year:string)=>result.deposits.filter(x=>x.account===accountId&&x.date.startsWith(year)).reduce((s,x)=>s+x.amount,0);
+  assert.equal(total('ot','2026'),tenge(415_000));
+  assert.equal(total('wife','2026'),tenge(865_000));
+  assert.equal(total('ot','2027'),tenge(938_600));
+  assert.equal(total('wife','2027'),tenge(938_600));
+  assert.ok(result.deposits.some(x=>x.account==='ot'&&x.date>='2028-01-15'&&x.amount>tenge(1_000_000)));
+  assert.ok(result.rows.filter(x=>x.date<'2028-01-15').every(x=>x.bcc<=tenge(10_000_000)));
+  assert.ok(!result.termActions.some(x=>x.action==='Перевод в Отбасы'&&x.date<'2028-01-15'));
+  assert.equal(data.settings.monthlySavingPlan['2026-12-01'].ot,tenge(3_000_000));
 });

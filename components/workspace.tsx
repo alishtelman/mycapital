@@ -7,7 +7,7 @@ import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {createClient,type Session} from '@supabase/supabase-js';
 import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bell,CalendarDays,ChartNoAxesCombined,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Coins,History,House,LayoutGrid,LogOut,Menu,Moon,Plus,Settings,ShieldCheck,ShoppingBag,Sparkles,Sun,Target,Wallet} from 'lucide-react';
 import demo from '../lib/demo.json';
-import {addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,goalValue,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,regressedOtbasySnapshots,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
+import {largeOtbasyFrom,forecastMrp,primaryGoal,addDays,allocation,balance,bccYield,bonus,budgetCuts,calendar,cash,dailyBudget,categoryBudget,categorySpent,days,depositYield,depositTransfers,downPayment,dueDate,effectiveDebt,empty,entryMonth,first,forecast,goalPurpose,goalShare,goalValue,governmentAwards,livingReserve,loanScore,marketBasis,money,month,openingOpInterest,optimizeSavings,otbasyYield,remainingEvent,regressedOtbasySnapshots,reserved,ruleAmount,savingPlanProgress,usedReserve,schedule,score,sum,today,validateEntry,type Account,type Data,type Entry,type Event,type Item,type Plan,type Rule,type SavingsStrategy} from '../lib/finance';
 import {closedPeriodAvailability,closePaidExpense,detachExpense,monthlyReport,paymentState,reminders,trimPaymentReserves,withPaymentReserves} from '../lib/cashflow';
 import {MonthReport,Notifications,PurchaseCheck} from './cashflow';
 import {datedHistory} from '../lib/analytics-view';
@@ -20,7 +20,7 @@ import {KaspiSchedule} from './kaspi-schedule';
 import {paymentCalendarEvents,paymentGroups,preferredWorkspace} from '../lib/workspace-view';
 import {dataSchema} from '../lib/schema';
 import {Dashboard,MonthScreen,dayLabel,kinds,shortDate} from './dashboard';
-import {applySavingsStrategy,clearSavingsPins,automaticSavings} from '../lib/savings-plan';
+import {familyHomeGoal,applySavingsStrategy,clearSavingsPins,automaticSavings} from '../lib/savings-plan';
 import {SavingsStrategyCards} from './savings-strategy-cards';
 import ForecastChart from './forecast-chart';
 import {termDepositPreview} from '../lib/deposit-preview';
@@ -218,10 +218,14 @@ export function Workspace(){
   function go(page:string){S(page);setMobile(false);window.scrollTo({top:0});}
   function edit(entity:Entity,existing?:Record<string,Value>){
     const form=editor(entity,data,existing);
-    M({title:titles[entity],...form,submit:v=>{
+    M({title:titles[entity],...form,actions:entity==='goals'?
+      <p>При ОП 16 доступно до 6 лет, при ОП 20 до 7 лет, при ОП 25 до 8 лет. Если выбранный срок превышает лимит при прогнозном ОП, расчёт использует допустимый срок.</p>:undefined,submit:v=>{
       if(entity==='goals'&&v.familyPackage&&(!v.familyAccount||!v.familyMonth||Number(v.familyContribution)<=0)){
         N('Для семейного пакета выберите вклад супруги, месяц и сумму взноса.');return;
       }
+      if(entity==='goals'&&Number(v.mortgageYears)>25){N('Отбасы выдаёт жилищный заём сроком до 25 лет.');return;}
+      if(entity==='goals'&&!v.mortgageYears)delete v.mortgageYears;
+      if(entity==='goals'&&!v.comfortablePayment)delete v.comfortablePayment;
       if(entity==='goals'&&!v.futureBccMonths)delete v.futureBccMonths;
       if(entity==='goals'&&!v.futureBccRate)delete v.futureBccRate;
       const previous=data[entity] as unknown as Record<string,Value>[];
@@ -233,7 +237,7 @@ export function Workspace(){
         v.scoreContract=sameSnapshot?(account.scoreContract||account.contract):Number(v.contract);
       }
       const saved=entity==='debts'?{...data.debts.find(row=>row.id===v.id),...v}:v;
-      const next={...data,[entity]:[...previous.filter(r=>r.id!==v.id),saved]};
+      const next={...data,[entity]:[...previous.filter(r=>r.id!==v.id).map(r=>entity==='goals'&&v.primary?{...r,primary:false}:r),saved]};
       if(entity==='bonuses'&&next.bonuses.filter(b=>b.account===v.account&&b.year===v.year).length>1){N('Для счёта уже существует запись за этот год.');return;}
       void persist(next).then(ok=>{if(ok)M(null);});
     }});
@@ -309,7 +313,7 @@ export function Workspace(){
     setKaspiEditor(loan??null);setShowKaspi(true);
   }
   function compareDebt(loan:Data['debts'][number]){
-    const activeGoal=data.goals.find(goal=>!goal.completed);
+    const activeGoal=primaryGoal(data.goals);
     const selected=data.scenarios.find(item=>item.id===scenario)??data.scenarios[0];
     const model=activeGoal?optimizeSavings(data,activeGoal,day,selected).model:selected;
     const compare=comparePrepayment(data,loan,day,activeGoal,model);
@@ -641,7 +645,7 @@ export function Workspace(){
         void persist({...data,transactions:[...data.transactions,...corrections]},'Остатки сверены').then(ok=>{if(ok)M(null);});
       }});
   }
-  const goal=data.goals.find(g=>!g.completed);
+  const goal=primaryGoal(data.goals);
   const activeScenario=data.scenarios.find(x=>x.id===scenario)??data.scenarios[0];
   const planning=useMemo(()=>goal?automaticSavings(data,goal,day,activeScenario):null,[data,goal,day,activeScenario]);
   const savingsOptimization=planning?.active??null;
@@ -696,10 +700,12 @@ export function Workspace(){
   function openPlan(next=data,amount=0,period=first(day)){
     setEditingDraft(false);setReceived(amount);setAllocationPeriod(period);
     const configured=next.scenarios.find(s=>s.id===scenario)??next.scenarios[0];
-    const activeGoal=next.goals.find(g=>!g.completed);
+    const activeGoal=primaryGoal(next.goals);
     let settings=next.settings;
-    if(activeGoal&&!settings.monthlySavingPlan?.[period]){
-      const planned=automaticSavings(next,activeGoal,day,configured).active.estimate.deposits.filter(row=>row.account&&first(row.date)===period);
+    const cutoff=activeGoal?largeOtbasyFrom(activeGoal):'';
+    const premiumOnly=!!cutoff&&day<cutoff;
+    if(activeGoal&&(premiumOnly||!settings.monthlySavingPlan?.[period])){
+      const planned=automaticSavings(next,activeGoal,day,configured).active.estimate.deposits.filter(row=>row.account&&first(row.date)===period&&(!premiumOnly||row.date<=day));
       const targets:Record<string,number>={};
       for(const item of planned)targets[item.account]=(targets[item.account]??depositTransfers(next,item.account,period))+item.amount;
       settings={...settings,monthlySavingPlan:{...settings.monthlySavingPlan,[period]:targets}};
@@ -1219,7 +1225,7 @@ export function Workspace(){
           </section>)}
           {goal&&savingsOptimization&&<SavingsRoadmap data={data} goal={forecastGoal??goal} day={day} optimized={savingsOptimization}
             edit={()=>edit('goals',goal)} updateTask={updateRoadmap}
-            strategies={planning&&<section className="card goal-section"><SectionHeading title="Стратегии накоплений" action={add('goals','Новая цель')}/>
+            strategies={planning&&<section className="card goal-section"><SectionHeading title="Стратегии накоплений" action={goal.mortgageYears?add('goals','Новая цель'):<Button variant="outline" onClick={()=>edit('goals',familyHomeGoal(goal,crypto.randomUUID()))}>Подготовить семейную цель</Button>}/>
               <SavingsStrategyCards compact data={data} goal={goal} day={day} period={first(day)} planning={planning} busy={busy} apply={activateStrategy} clearPins={()=>void persist(clearSavingsPins(data,day),'Ручные суммы перенесены в архив')}/>
             </section>}/>}
         </>}
@@ -1295,7 +1301,11 @@ export function Workspace(){
               <div className="quick"><Button variant="outline" onClick={()=>M({title:'Календарь и напоминания',fields:[f('reminderTime','Время напоминаний, ЧЧ:ММ'),f('safetyDays','Запас до срока, дней','number'),f('conservative','Исключать неопределённые поступления до подтверждения','boolean')],initial:{reminderTime:data.settings.reminderTime??'09:00',safetyDays:data.settings.safetyDays??2,conservative:data.settings.conservative??false},
                 actions:<p>Часовой пояс Asia/Almaty. Внутренние уведомления доступны в открытом Tenge. Для внешних напоминаний импортируйте ICS в календарь.</p>,
                 submit:v=>void persist({...data,settings:{...data.settings,timeZone:'Asia/Almaty',reminderTime:String(v.reminderTime),safetyDays:Number(v.safetyDays),conservative:Boolean(v.conservative)}}).then(ok=>{if(ok)M(null);})})}>Напоминания</Button><Button variant="outline" onClick={editPriority}>Приоритеты</Button><Button variant="outline" onClick={mergeDutyIncome}>Дежурства в зарплате</Button><Button variant="outline" onClick={()=>M({title:'МРП по годам',fields:[f('year','Год','number'),f('mrp','МРП, ₸','money')],initial:{year:Number(day.slice(0,4)),mrp:data.settings.mrp[day.slice(0,4)]??0},submit:v=>void persist({...data,settings:{...data.settings,mrp:{...data.settings.mrp,[String(v.year)]:Number(v.mrp)}}}).then(ok=>{if(ok)M(null);})})}>Задать МРП</Button></div>
-              {Object.entries(data.settings.mrp).map(([y,v])=><p key={y}>{y} · {money(v)}</p>)}
+              {Object.entries(forecastMrp(data.settings)).map(([year,value])=><FinancialRow key={year} name={year}
+                detail={year==='2027'&&value===469300?'Утверждённый МРП':data.settings.mrp[year]!==undefined?'Сохранённый МРП':'Сценарный МРП'}
+                value={money(value)} onClick={()=>M({title:'МРП на '+year,fields:[f('mrp','МРП, ₸','money')],initial:{mrp:value},
+                  submit:v=>void persist({...data,settings:{...data.settings,forecastMrp:{...data.settings.forecastMrp,[year]:Number(v.mrp)},
+                    mrp:data.settings.mrp[year]===undefined?data.settings.mrp:{...data.settings.mrp,[year]:Number(v.mrp)}}}).then(ok=>{if(ok)M(null);})})}/>)}
             </section>
           </div>
           <Disclosure className="card" summary="Регулярные платежи и доходы">

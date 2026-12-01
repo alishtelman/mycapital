@@ -31,3 +31,21 @@ export function nextMonthPlan(data:Data,date:string,prediction:ReturnType<typeof
   });
   return {period,income,incomeEvents,life,paymentTotal,obligations,paid:payments.filter(row=>row.amount===0&&row.paid>0),savings};
 }
+
+export function bccPlacementBreakdown(prediction:ReturnType<typeof forecast>|null,account:string,period:string){
+  const steps=prediction?.termActions.filter(step=>step.account===account&&first(step.date)===period)??[];
+  const placements=steps.filter(step=>step.maturity).sort((a,b)=>a.date.localeCompare(b.date));
+  const maturityFunds=new Map<string,number>();
+  for(const step of steps){
+    if(step.action.startsWith('Окончание'))
+      maturityFunds.set(step.date,(maturityFunds.get(step.date)??0)+step.amount);
+    if(step.action==='Перевод в Отбасы')
+      maturityFunds.set(step.date,(maturityFunds.get(step.date)??0)-step.amount);
+  }
+  return placements.map(step=>{
+    const available=Math.max(0,maturityFunds.get(step.date)??0);
+    const rolled=Math.min(available,step.amount);
+    maturityFunds.set(step.date,available-rolled);
+    return {...step,rolled,additional:step.amount-rolled};
+  });
+}

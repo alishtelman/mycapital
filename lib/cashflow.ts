@@ -1,4 +1,4 @@
-import {addDays,availableEnvelope,allocation,balance,billNeeds,budgetCuts,calendar,cash,categoryBudget,categorySpent,dailyBudget,days,debtComparison,downPayment,dueDate,effectiveDebt,entryMonth,first,forecast,goalValue,guaranteed,livingNeed,livingReserve,month,payDate,purchaseComfortFloor,releaseLiving,remainingEvent,reserved,sum,uses,usedReserve,type Data,type Entry,type Event} from './finance.ts';
+import {primaryGoal,addDays,availableEnvelope,allocation,balance,billNeeds,budgetCuts,calendar,cash,categoryBudget,categorySpent,dailyBudget,days,debtComparison,downPayment,dueDate,effectiveDebt,entryMonth,first,forecast,goalValue,guaranteed,livingNeed,livingReserve,month,payDate,purchaseComfortFloor,releaseLiving,remainingEvent,reserved,sum,uses,usedReserve,type Data,type Entry,type Event} from './finance.ts';
 
 export function cashflow(d:Data,start:string,horizon=90){
   const end=addDays(start,horizon-1);
@@ -141,7 +141,7 @@ export function reminders(d:Data,date:string,clock='23:59'){
     if(current.balance>0&&current.balance<=current.payment&&current.date>=date&&days(date,current.date)<=7)
       add(debt.id+':last:'+current.date,debt.name,'Приближается последний платёж.');
   }
-  const goal=d.goals.find(g=>!g.completed);
+  const goal=primaryGoal(d.goals);
   if(goal&&date.slice(-2)==='01')add('op:'+first(date),'Проверьте оценочный показатель','Сверьте фактический ОП с приложением Отбасы.');
   for(const plan of d.plans.filter(p=>p.status==='accepted'&&days(p.date,date)>=7)){
     for(const item of plan.items.filter(i=>i.group==='otbasy'&&i.amount>usedReserve(d.transactions,i.id)))add(item.id+':topup',item.name,'Запланированное пополнение ещё ожидает подтверждения.');
@@ -150,7 +150,7 @@ export function reminders(d:Data,date:string,clock='23:59'){
 }
 
 export function purchaseOptions(d:Data,date:string,price:number,purchaseDate=date,existing?:string){
-  const goal=d.goals.find(g=>!g.completed);
+  const goal=primaryGoal(d.goals);
   const base=goal?forecast(d,goal,date).reached:'';
   const exempt=existing?'purchase@'+existing:'';
   const current=existing?d.purchases.find(p=>p.id===existing):undefined;
@@ -212,7 +212,7 @@ export function monthlyReport(d:Data,period:string){
   const after=d.transactions.filter(e=>e.date<end);
   const snapshot=d.settings.closings?.[start];
   const previous=d.settings.closings?.[month(start,-1)];
-  const goal=d.goals.find(g=>!g.completed);
+  const goal=primaryGoal(d.goals);
   const goalBalance=(entries:Entry[])=>sum(d.accounts.map(a=>goalValue(a,entries)));
   const goalGap=goal?Math.max(0,downPayment(goal)+goal.reserve-goalBalance(after)):null;
   const goalProgress=goal&&goalGap!==null?Math.max(0,downPayment(goal)+goal.reserve-goalBalance(before))-goalGap:null;
